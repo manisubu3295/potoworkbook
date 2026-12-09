@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
 import { Button, Field, Input, PageHeader } from '@/components/ui';
+import { PushToggle } from '@/components/PushToggle';
 
 export default function AccountPage() {
   const { me, setLanguage, refresh } = useSession();
@@ -21,6 +22,10 @@ export default function AccountPage() {
           <Button variant={me?.language === 'en' ? 'primary' : 'secondary'} onClick={() => setLanguage('en')}>English</Button>
           <Button variant={me?.language === 'ta' ? 'primary' : 'secondary'} onClick={() => setLanguage('ta')}>தமிழ்</Button>
         </div>
+      </section>
+      <section className="card space-y-3 p-5">
+        <h2 className="h-section">Notifications on this device</h2>
+        <PushToggle />
       </section>
       <section className="card space-y-3 p-5">
         <h2 className="h-section">Change password</h2>
