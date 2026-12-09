@@ -1,0 +1,532 @@
+import { Body, Controller, Get, Param, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiTags } from '@nestjs/swagger';
+import { DocType, OrderStatus, Prisma } from '@prisma/client';
+import { copyLines, draftRef, fyRange, fyStart, OrderContent, quotationGateOk, toLocalIso } from '@pow/core';
+import { randomBytes } from 'crypto';
+import type { Response } from 'express';
+import { AuditService } from '../audit/audit.service';
+import { AuthUser, isAdmin } from '../common/auth-user';
+import { CurrentUser, Public, Roles } from '../common/decorators';
+import { fail } from '../common/errors';
+import { PrismaService } from '../common/prisma.service';
+import { assertDistrict, districtWhere } from '../common/scope';
+import { contentTotals, dec, DocumentsService } from '../documents/documents.service';
+import { sanitizeOrderContent } from '../documents/sanitize';
+import { NotificationsService } from '../notifications/notifications';
+import { NumberingService } from '../numbering/numbering.service';
+import { sha256, StorageService } from '../storage/storage.service';
+import { reverseWorkbook, workbookRows } from './workbook-sync';
+
+const PAGE = 30;
+const EDITABLE: OrderStatus[] = ['DRAFT', 'PENDING_APPROVAL'];
+
+/** Addresses from the site's first-time setup, copied onto each new order (edited per order afterwards). */
+export function siteAddresses(
+  site: { name: string; address: string | null; billingName: string | null; billingAddress: string | null; billingGstin: string | null; billAddress: string | null },
+  entity: { name: string; address: string | null; gstin: string | null },
+) {
+  return {
+    billTo: { name: site.billingName || entity.name, address: site.billingAddress || entity.address, gstin: site.billingGstin || entity.gstin, sendBillsTo: site.billAddress },
+    deliverTo: site.address ? `${site.name}\n${site.address}` : site.name,
+  };
+}
+
+@ApiTags('orders')
+@Controller('orders')
+export class OrdersController {
+  constructor(
+    private prisma: PrismaService,
+    private docs: DocumentsService,
+    private numbering: NumberingService,
+    private audit: AuditService,
+    private notify: NotificationsService,
+    private storage: StorageService,
+  ) {}
+
+  private async load(u: AuthUser, id: string) {
+    const o = await this.prisma.order.findUnique({ where: { id } });
+    if (!o) throw fail.notFound('The order');
+    assertDistrict(u, o.districtId);
+    return o;
+  }
+
+  private canEdit(u: AuthUser, o: { status: OrderStatus; createdById: string }) {
+    if (!EDITABLE.includes(o.status)) return false;
+    if (u.role === 'VIEWER') return false;
+    return isAdmin(u) || o.createdById === u.id;
+  }
+
+  /** Purchase quotation state for a bill: the gate before a PO/WO. */
+  private async gateFor(billId: string, noQuotationReason?: string | null) {
+    const [vendorQuotations, entityQuotations] = await Promise.all([
+      this.prisma.bill.count({ where: { forBillId: billId, kind: 'QUOTATION', status: { in: ['REVIEWED', 'PO_CREATED'] } } }),
+      this.prisma.quotation.count({ where: { billId, status: 'ISSUED' } }),
+    ]);
+    return { vendorQuotations, entityQuotations, noQuotationReason, ok: quotationGateOk({ vendorQuotations, entityQuotations, noQuotationReason }) };
+  }
+
+  @Get()
+  async list(
+    @CurrentUser() u: AuthUser,
+    @Query('status') status?: string,
+    @Query('type') type?: string,
+    @Query('siteId') siteId?: string,
+    @Query('fy') fy?: string,
+    @Query('q') q?: string,
+    @Query('page') pageQ?: string,
+  ) {
+    const page = Math.max(1, Number(pageQ) || 1);
+    const where: Prisma.OrderWhereInput = { ...(districtWhere(u) as any) };
+    if (status) where.status = { in: status.split(',') as OrderStatus[] };
+    if (type === 'PO' || type === 'WO') where.type = type;
+    if (siteId) where.siteId = siteId;
+    const start = fy ? fyStart(fy) : null;
+    if (start) {
+      const r = fyRange(start);
+      where.docDate = { gte: new Date(`${r.from}T00:00:00+05:30`), lte: new Date(`${r.to}T23:59:59+05:30`) };
+    }
+    if (q?.trim()) {
+      const s = q.trim();
+      where.OR = [{ number: { contains: s, mode: 'insensitive' } }, { content: { path: ['vendor', 'name'], string_contains: s } }];
+      if (/^DRAFT-?\d+$/i.test(s)) where.OR.push({ seqId: Number(s.replace(/\D/g, '')) });
+    }
+    const [total, rows] = await Promise.all([
+      this.prisma.order.count({ where }),
+      this.prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * PAGE, take: PAGE }),
+    ]);
+    const sites = new Map((await this.prisma.site.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.siteId))] } }, select: { id: true, name: true } })).map((s) => [s.id, s.name]));
+    return {
+      total,
+      page,
+      pageSize: PAGE,
+      rows: rows.map(({ content, ...o }) => ({
+        ...o,
+        draftRef: draftRef(o.seqId),
+        vendorName: (content as any)?.vendor?.name ?? null,
+        site: sites.get(o.siteId) ?? '',
+        lineCount: ((content as any)?.lines ?? []).length,
+      })),
+    };
+  }
+
+  @Get(':id')
+  async get(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    const o = await this.load(u, id);
+    const [site, district, entity, bill, revisions, attachments, quotations, createdBy, approvedBy] = await Promise.all([
+      this.prisma.site.findUnique({ where: { id: o.siteId } }),
+      this.prisma.district.findUnique({ where: { id: o.districtId }, select: { id: true, name: true, code: true, stateCode: true } }),
+      this.prisma.entity.findUnique({ where: { id: o.entityId }, select: { id: true, name: true, shortCode: true } }),
+      o.billId ? this.prisma.bill.findUnique({ where: { id: o.billId }, select: { id: true, billNo: true, billDate: true, vendorName: true, grandTotal: true, fileId: true, pages: true } }) : null,
+      this.prisma.orderRevision.findMany({ where: { orderId: id }, orderBy: { revision: 'asc' }, select: { revision: true, reason: true, grandTotal: true, createdAt: true, byId: true } }),
+      this.prisma.attachment.findMany({ where: { orderId: id }, orderBy: { createdAt: 'asc' } }),
+      o.billId ? this.prisma.quotation.findMany({ where: { billId: o.billId }, select: { id: true, number: true, status: true, grandTotal: true } }) : [],
+      this.prisma.user.findUnique({ where: { id: o.createdById }, select: { name: true } }),
+      o.approvedById ? this.prisma.user.findUnique({ where: { id: o.approvedById }, select: { name: true } }) : null,
+    ]);
+    const templates = await this.prisma.headerTemplate.findMany({ where: { entityId: o.entityId, active: true }, select: { id: true, name: true, isDefault: true } });
+    const tv = o.templateVersionId ? await this.prisma.templateVersion.findUnique({ where: { id: o.templateVersionId }, select: { templateId: true, version: true } }) : null;
+    // the approver's note when a draft was sent back (until it is sent again)
+    const lastTurn = o.status === 'DRAFT' ? await this.prisma.auditLog.findFirst({ where: { entityType: 'Order', entityId: id, action: { in: ['RETURN', 'SUBMIT'] } }, orderBy: { at: 'desc' } }) : null;
+    const returnReason = lastTurn?.action === 'RETURN' ? ((lastTurn.newValue as any)?.reason ?? null) : null;
+    return {
+      returnReason,
+      ...o,
+      draftRef: draftRef(o.seqId),
+      site,
+      district,
+      entity,
+      bill,
+      revisions,
+      attachments,
+      quotations,
+      templates,
+      template: tv,
+      createdByName: createdBy?.name,
+      approvedByName: approvedBy?.name,
+      totals: contentTotals(o.content as any),
+      canEdit: this.canEdit(u, o),
+      canApprove: isAdmin(u) && o.status === 'PENDING_APPROVAL',
+      canAmend: isAdmin(u) && o.status === 'APPROVED',
+      canCancel: isAdmin(u) && o.status !== 'CANCELLED',
+      billDateLocked: !!o.billId,
+    };
+  }
+
+  /** One tap from a checked bill: header, vendor, site, lines and taxes carried over. Needs the quotation step first. */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Post('from-bill')
+  async fromBill(@CurrentUser() u: AuthUser, @Body() body: { billId: string; type?: 'PO' | 'WO'; templateId?: string }) {
+    const bill = await this.prisma.bill.findUnique({ where: { id: body.billId } });
+    if (!bill) throw fail.notFound('The bill');
+    assertDistrict(u, bill.districtId);
+    if (bill.kind !== 'BILL') throw fail.bad('An order is created from a vendor bill, not from a quotation.');
+    if (bill.status !== 'REVIEWED') {
+      if (bill.status === 'PO_CREATED' && bill.orderId) throw fail.conflict('An order already exists for this bill.', 'Open the existing order from the purchase.');
+      throw fail.bad('Check and save the bill first.', 'Open the bill, check the fields and tap "Looks good — save bill".');
+    }
+    const gate = await this.gateFor(bill.id, bill.noQuotationReason);
+    if (!gate.ok)
+      throw fail.conflict('The quotation step is not done for this purchase.', 'Attach a vendor quotation, issue the entity quotation, or record why no quotation was obtained.');
+    const type: DocType = body.type === 'WO' || (!body.type && bill.orderType === 'WO') ? 'WO' : 'PO';
+    const [site, entity] = await Promise.all([
+      this.prisma.site.findUniqueOrThrow({ where: { id: bill.siteId } }),
+      this.prisma.entity.findUniqueOrThrow({ where: { id: bill.entityId } }),
+    ]);
+    const tpl = await this.docs.templateFor(bill.entityId, body.templateId);
+    const d = (bill.data ?? {}) as any;
+    const h = d.header ?? {};
+    const vendor = bill.vendorId ? await this.prisma.vendor.findUnique({ where: { id: bill.vendorId } }) : null;
+    const lines = copyLines(d.lines ?? []).map((l, i) => ({ ...l, amountOverride: d.lines?.[i]?.amountOverride }));
+    const content: OrderContent = {
+      title: type === 'WO' ? 'WORK ORDER' : 'PURCHASE ORDER',
+      header: { orgName: tpl.config.orgName || entity.name, trustLine: tpl.config.trustLine ?? entity.trustLine },
+      vendor: {
+        name: vendor?.name ?? h.vendorName ?? bill.vendorName ?? '',
+        address: vendor?.address ?? h.vendorAddress ?? null,
+        gstin: vendor?.gstin ?? h.vendorGstin ?? null,
+        phone: vendor?.phone ?? h.vendorPhone ?? null,
+        email: vendor?.email ?? null,
+      },
+      // the reference line is free text; its date is never filled automatically
+      referenceText: null,
+      referenceDate: null,
+      indentNo: null,
+      siteName: site.name,
+      ...siteAddresses(site, entity),
+      subject: null,
+      lines,
+      charges: d.charges ?? [],
+      supplyType: d.supplyType,
+      overrides: Object.fromEntries(Object.entries(d.overrides ?? {}).filter(([k]) => !k.startsWith('lines.'))) as any,
+      amountInWords: null,
+      roundToRupee: d.roundToRupee !== false,
+      terms: tpl.config.terms ?? [],
+      period: null,
+      notes: null,
+      signatory: { label: tpl.config.signatoryLabel, name: tpl.config.signatoryName ?? entity.signatory, designation: null },
+      bill: { no: bill.billNo, date: bill.billDate ? toLocalIso(bill.billDate) : null, vendorName: bill.vendorName },
+    };
+    const t = contentTotals(content);
+    const now = new Date();
+    const order = await this.prisma.$transaction(async (tx) => {
+      const o = await tx.order.create({
+        data: {
+          type,
+          entityId: bill.entityId,
+          districtId: bill.districtId,
+          siteId: bill.siteId,
+          vendorId: bill.vendorId,
+          billId: bill.id,
+          templateVersionId: tpl.versionId,
+          docDate: now,
+          billDate: bill.billDate,
+          ratified: this.docs.ratified(bill.billDate, now),
+          content: content as any,
+          taxable: dec(t.taxable),
+          totalTax: dec(t.totalTax),
+          grandTotal: dec(t.grandTotal),
+          noQuotationReason: gate.vendorQuotations + gate.entityQuotations > 0 ? null : bill.noQuotationReason,
+          createdById: u.id,
+        },
+      });
+      await tx.bill.update({ where: { id: bill.id }, data: { status: 'PO_CREATED', orderId: o.id } });
+      await tx.quotation.updateMany({ where: { billId: bill.id }, data: { orderId: o.id } });
+      await this.audit.log(u, 'CREATE', 'Order', o.id, null, { type, billId: bill.id, grandTotal: t.grandTotal, draftRef: draftRef(o.seqId) }, tx);
+      return o;
+    });
+    return { id: order.id, draftRef: draftRef(order.seqId) };
+  }
+
+  /** Create an order without a bill (still every field editable). */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Post()
+  async create(@CurrentUser() u: AuthUser, @Body() body: { type: 'PO' | 'WO'; siteId: string; templateId?: string; noQuotationReason?: string }) {
+    const site = await this.prisma.site.findUnique({ where: { id: body.siteId }, include: { district: true } });
+    if (!site) throw fail.notFound('The site');
+    assertDistrict(u, site.districtId);
+    const type: DocType = body.type === 'WO' ? 'WO' : 'PO';
+    const entity = await this.prisma.entity.findUniqueOrThrow({ where: { id: site.district.entityId } });
+    const tpl = await this.docs.templateFor(entity.id, body.templateId);
+    const content: OrderContent = {
+      title: type === 'WO' ? 'WORK ORDER' : 'PURCHASE ORDER',
+      header: { orgName: tpl.config.orgName || entity.name, trustLine: tpl.config.trustLine ?? entity.trustLine },
+      vendor: { name: '' },
+      lines: [],
+      charges: [],
+      terms: tpl.config.terms ?? [],
+      siteName: site.name,
+      ...siteAddresses(site, entity),
+      signatory: { label: tpl.config.signatoryLabel, name: tpl.config.signatoryName ?? entity.signatory },
+      bill: null,
+    };
+    const o = await this.prisma.order.create({
+      data: {
+        type,
+        entityId: entity.id,
+        districtId: site.districtId,
+        siteId: site.id,
+        templateVersionId: tpl.versionId,
+        content: content as any,
+        noQuotationReason: body.noQuotationReason?.trim().slice(0, 500) || null,
+        createdById: u.id,
+      },
+    });
+    await this.audit.log(u, 'CREATE', 'Order', o.id, null, { type, manual: true });
+    return { id: o.id, draftRef: draftRef(o.seqId) };
+  }
+
+  /** Auto-save of the editor. The document date is never accepted from the client. */
+  @Put(':id')
+  async update(
+    @CurrentUser() u: AuthUser,
+    @Param('id') id: string,
+    @Body() body: { content: any; templateId?: string; billDate?: string | null; noQuotationReason?: string | null; vendorId?: string | null },
+  ) {
+    const o = await this.load(u, id);
+    if (!this.canEdit(u, o)) {
+      if (o.status === 'APPROVED') throw fail.bad('This order is approved.', 'An Admin can amend it with a reason; that creates a revision.');
+      throw fail.forbidden('You can edit only your own draft orders.');
+    }
+    const prev = o.content as unknown as OrderContent;
+    const content = sanitizeOrderContent(body.content, prev);
+    let billDate = o.billDate;
+    if (!o.billId && body.billDate !== undefined) {
+      billDate = body.billDate ? new Date(body.billDate) : null;
+      if (billDate && isNaN(+billDate)) throw fail.bad('The bill date is not a valid date.');
+      content.bill = { ...(content.bill ?? {}), date: body.billDate || null };
+    }
+    let templateVersionId = o.templateVersionId;
+    if (body.templateId) templateVersionId = (await this.docs.templateFor(o.entityId, body.templateId)).versionId;
+    const t = contentTotals(content);
+    // a staff edit of an order waiting for approval sends it back to draft
+    const status: OrderStatus = o.status === 'PENDING_APPROVAL' && !isAdmin(u) ? 'DRAFT' : o.status;
+    const updated = await this.prisma.order.update({
+      where: { id },
+      data: {
+        content: content as any,
+        templateVersionId,
+        billDate,
+        ratified: this.docs.ratified(billDate, o.docDate),
+        taxable: dec(t.taxable),
+        totalTax: dec(t.totalTax),
+        grandTotal: dec(t.grandTotal),
+        status,
+        vendorId: body.vendorId !== undefined ? body.vendorId : o.vendorId,
+        noQuotationReason: body.noQuotationReason !== undefined ? body.noQuotationReason?.trim().slice(0, 500) || null : o.noQuotationReason,
+      },
+    });
+    if (Number(o.grandTotal) !== t.grandTotal || o.status !== status || o.templateVersionId !== templateVersionId)
+      await this.audit.log(u, 'EDIT', 'Order', id, { grandTotal: Number(o.grandTotal), status: o.status }, { grandTotal: t.grandTotal, status });
+    return { ok: true, status: updated.status, ratified: updated.ratified, totals: t, updatedAt: updated.updatedAt };
+  }
+
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Post(':id/submit')
+  async submit(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    const o = await this.load(u, id);
+    if (o.status !== 'DRAFT') throw fail.bad('Only a draft can be sent for approval.');
+    if (!this.canEdit(u, o)) throw fail.forbidden('You can send only your own drafts.');
+    const c = o.content as unknown as OrderContent;
+    const problems: string[] = [];
+    if (!c.vendor?.name?.trim()) problems.push(o.type === 'WO' ? 'contractor name' : 'vendor name');
+    if (!c.lines?.length) problems.push('at least one line');
+    if (c.lines?.some((l) => !l.description?.trim())) problems.push('a description on every line');
+    if (problems.length) throw fail.bad(`Missing: ${problems.join(', ')}.`, 'Fill these in, then send for approval.');
+    if (!o.billId) {
+      const linked = await this.prisma.quotation.count({ where: { orderId: o.id, status: 'ISSUED' } });
+      const quoteFiles = await this.prisma.bill.count({ where: { file: { orderId: o.id }, kind: 'QUOTATION', status: 'REVIEWED' } });
+      if (!quotationGateOk({ vendorQuotations: quoteFiles, entityQuotations: linked, noQuotationReason: o.noQuotationReason }))
+        throw fail.bad('No quotation is attached and no reason is recorded.', 'Attach a quotation or record why no quotation was obtained.');
+    }
+    await this.prisma.order.update({ where: { id }, data: { status: 'PENDING_APPROVAL', submittedAt: new Date() } });
+    await this.audit.log(u, 'SUBMIT', 'Order', id, { status: o.status }, { status: 'PENDING_APPROVAL' });
+    const approvers = (await this.notify.approversFor(o.districtId)).filter((x) => x !== u.id);
+    await this.notify.notify(approvers, 'ORDER_PENDING', `${o.type} ${draftRef(o.seqId)} is waiting for approval`, `${c.vendor?.name ?? ''} · ₹${Number(o.grandTotal).toLocaleString('en-IN')}`, `/orders/${id}`);
+    return { ok: true };
+  }
+
+  /** Approval allocates the district-wise number in the same transaction (row-locked sequence). */
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Post(':id/approve')
+  async approve(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    const o0 = await this.load(u, id);
+    if (o0.status !== 'PENDING_APPROVAL') throw fail.bad('Only an order waiting for approval can be approved.', o0.status === 'DRAFT' ? 'Send it for approval first.' : undefined);
+    const result = await this.prisma.$transaction(async (tx) => {
+      // lock the order row so two approvers cannot both approve it
+      const locked = await tx.$queryRaw<{ status: OrderStatus }[]>`SELECT "status" FROM "Order" WHERE "id" = ${id} FOR UPDATE`;
+      if (locked[0]?.status !== 'PENDING_APPROVAL') throw fail.conflict('Someone else has already acted on this order.', 'Refresh to see its current state.');
+      const now = new Date();
+      const alloc = await this.numbering.allocate(tx, { entityId: o0.entityId, districtId: o0.districtId, docType: o0.type, date: o0.docDate, userId: u.id, orderId: id });
+      const o = await tx.order.update({ where: { id }, data: { status: 'APPROVED', number: alloc.number, approvedById: u.id, approvedAt: now } });
+      const bill = o.billId ? await tx.bill.findUnique({ where: { id: o.billId }, select: { billNo: true } }) : null;
+      const rows = workbookRows(o, o.content as unknown as OrderContent, o.billDate ?? o.docDate, bill?.billNo);
+      if (rows.length) await tx.workbookEntry.createMany({ data: rows });
+      await this.audit.log(u, 'APPROVE', 'Order', id, { status: 'PENDING_APPROVAL' }, { status: 'APPROVED', number: alloc.number, workbookRows: rows.length }, tx);
+      return o;
+    });
+    await this.notify.notify([o0.createdById].filter((x) => x !== u.id), 'ORDER_APPROVED', `${result.type} ${result.number} approved`, (o0.content as any)?.vendor?.name, `/orders/${id}`);
+    return { ok: true, number: result.number };
+  }
+
+  /** Send back to the creator with a note (admin). */
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Post(':id/return')
+  async sendBack(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { reason: string }) {
+    const o = await this.load(u, id);
+    if (o.status !== 'PENDING_APPROVAL') throw fail.bad('Only an order waiting for approval can be sent back.');
+    const reason = body.reason?.trim();
+    if (!reason) throw fail.bad('Say what needs changing.', 'Type a short note for the person who made the order.');
+    await this.prisma.order.update({ where: { id }, data: { status: 'DRAFT' } });
+    await this.audit.log(u, 'RETURN', 'Order', id, { status: o.status }, { status: 'DRAFT', reason });
+    await this.notify.notify([o.createdById], 'ORDER_RETURNED', `${o.type} ${draftRef(o.seqId)} needs changes`, reason, `/orders/${id}`);
+    return { ok: true };
+  }
+
+  /** Cancel keeps the number (never reused) and reverses workbook entries. */
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Post(':id/cancel')
+  async cancel(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { reason: string }) {
+    const o = await this.load(u, id);
+    if (o.status === 'CANCELLED') throw fail.bad('This order is already cancelled.');
+    const reason = body.reason?.trim();
+    if (!reason || reason.length < 3) throw fail.bad('A reason is required to cancel.', 'Type why the order is cancelled.');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.order.update({ where: { id }, data: { status: 'CANCELLED', cancelledById: u.id, cancelledAt: new Date(), cancelReason: reason.slice(0, 500) } });
+      if (o.status === 'APPROVED') await reverseWorkbook(tx, id, `Cancelled: ${reason}`);
+      // the bill is free for a new order
+      if (o.billId) await tx.bill.update({ where: { id: o.billId }, data: { status: 'REVIEWED', orderId: null } });
+      await tx.quotation.updateMany({ where: { orderId: id }, data: { orderId: null } });
+      await this.audit.log(u, 'CANCEL', 'Order', id, { status: o.status }, { status: 'CANCELLED', reason, number: o.number }, tx);
+    });
+    return { ok: true };
+  }
+
+  /** Amend an approved order: keeps the number, adds R1, R2…; workbook gets adjusting entries. */
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Post(':id/amend')
+  async amend(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { reason: string; content: any }) {
+    const o = await this.load(u, id);
+    if (o.status !== 'APPROVED') throw fail.bad('Only an approved order can be amended.');
+    const reason = body.reason?.trim();
+    if (!reason || reason.length < 3) throw fail.bad('A reason is required for an amendment.', 'Type what changed and why.');
+    const prev = o.content as unknown as OrderContent;
+    const content = sanitizeOrderContent(body.content, prev);
+    const t = contentTotals(content);
+    const rev = o.revision + 1;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.orderRevision.create({ data: { orderId: id, revision: o.revision, content: o.content as any, grandTotal: o.grandTotal, reason, byId: u.id } });
+      const updated = await tx.order.update({
+        where: { id },
+        data: { content: content as any, revision: rev, taxable: dec(t.taxable), totalTax: dec(t.totalTax), grandTotal: dec(t.grandTotal) },
+      });
+      await reverseWorkbook(tx, id, `Amended R${rev}: ${reason}`);
+      const bill = o.billId ? await tx.bill.findUnique({ where: { id: o.billId }, select: { billNo: true } }) : null;
+      const rows = workbookRows(updated, content, o.billDate ?? o.docDate, bill?.billNo);
+      if (rows.length) await tx.workbookEntry.createMany({ data: rows });
+      await this.audit.log(u, 'AMEND', 'Order', id, { revision: o.revision, grandTotal: Number(o.grandTotal) }, { revision: rev, grandTotal: t.grandTotal, reason }, tx);
+    });
+    return { ok: true, revision: rev };
+  }
+
+  /** New draft with the same content; real creation date, no bill link, no number. */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Post(':id/clone')
+  async clone(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    const o = await this.load(u, id);
+    const c = { ...(o.content as any), bill: null, referenceDate: null };
+    const n = await this.prisma.order.create({
+      data: {
+        type: o.type,
+        entityId: o.entityId,
+        districtId: o.districtId,
+        siteId: o.siteId,
+        vendorId: o.vendorId,
+        templateVersionId: o.templateVersionId,
+        content: c,
+        taxable: o.taxable,
+        totalTax: o.totalTax,
+        grandTotal: o.grandTotal,
+        createdById: u.id,
+      },
+    });
+    await this.audit.log(u, 'CLONE', 'Order', n.id, null, { from: id });
+    return { id: n.id, draftRef: draftRef(n.seqId) };
+  }
+
+  @Get(':id/preview')
+  async preview(@CurrentUser() u: AuthUser, @Param('id') id: string, @Res() res: Response) {
+    await this.load(u, id);
+    const h = await this.docs.orderHtml(id);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:");
+    res.send(h.html);
+  }
+
+  @Get(':id/pdf')
+  async pdf(@CurrentUser() u: AuthUser, @Param('id') id: string, @Res() res: Response, @Query('download') download?: string) {
+    await this.load(u, id);
+    const { pdf, fileName } = await this.docs.orderPdf(id);
+    await this.audit.log(u, 'EXPORT', 'Order', id, null, { format: 'pdf', fileName });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${fileName}"`);
+    res.send(pdf);
+  }
+
+  /** Share link (7 days) for WhatsApp or email: a frozen copy of the PDF. */
+  @Post(':id/share')
+  async share(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    const o = await this.load(u, id);
+    const { pdf, fileName } = await this.docs.orderPdf(id);
+    const token = randomBytes(18).toString('base64url');
+    const key = `shares/${token}/${fileName}`;
+    await this.storage.put(key, pdf, 'application/pdf');
+    const expiresAt = new Date(Date.now() + 7 * 86400_000);
+    await this.prisma.shareLink.create({ data: { token, orderId: id, storageKey: key, expiresAt, createdById: u.id } });
+    await this.audit.log(u, 'SHARE', 'Order', id, null, { expiresAt });
+    const c = o.content as any;
+    return { token, path: `/api/orders/shared/${token}`, expiresAt, text: `${o.type === 'WO' ? 'Work order' : 'Purchase order'} ${o.number ?? draftRef(o.seqId)} for ${c?.vendor?.name ?? ''}` };
+  }
+
+  @Public()
+  @Get('shared/:token')
+  async shared(@Param('token') token: string, @Res() res: Response) {
+    const s = await this.prisma.shareLink.findUnique({ where: { token } });
+    if (!s || s.expiresAt < new Date()) throw fail.notFound('This link');
+    const buf = await this.storage.get(s.storageKey);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${s.storageKey.split('/').pop()}"`);
+    res.send(buf);
+  }
+
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Post(':id/attachments')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 25 * 1024 * 1024 } }))
+  async attach(@CurrentUser() u: AuthUser, @Param('id') id: string, @UploadedFile() f: Express.Multer.File) {
+    const o = await this.load(u, id);
+    if (u.role === 'STAFF' && o.createdById !== u.id) throw fail.forbidden('You can attach files only to your own orders.');
+    if (!f) throw fail.bad('No file received.');
+    const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
+    const hash = sha256(f.buffer);
+    const key = `attachments/${id}/${hash.slice(0, 12)}-${name.replace(/[^\w.\-]+/g, '_')}`;
+    await this.storage.put(key, f.buffer, f.mimetype);
+    const a = await this.prisma.attachment.create({ data: { orderId: id, name, mime: f.mimetype, size: f.size, sha256: hash, storageKey: key, createdById: u.id } });
+    await this.audit.log(u, 'ATTACH', 'Order', id, null, { name, sha256: hash });
+    return a;
+  }
+
+  @Get(':id/attachments/:aid')
+  async attachment(@CurrentUser() u: AuthUser, @Param('id') id: string, @Param('aid') aid: string) {
+    await this.load(u, id);
+    const a = await this.prisma.attachment.findFirst({ where: { id: aid, orderId: id } });
+    if (!a) throw fail.notFound('The attachment');
+    return { url: await this.storage.signedUrl(a.storageKey, a.name) };
+  }
+
+  @Get(':id/history')
+  async history(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    await this.load(u, id);
+    const logs = await this.prisma.auditLog.findMany({ where: { entityType: 'Order', entityId: id }, orderBy: { at: 'asc' } });
+    return logs.map((l) => ({ id: String(l.id), action: l.action, user: l.userEmail, at: l.at, old: l.oldValue, new: l.newValue }));
+  }
+}

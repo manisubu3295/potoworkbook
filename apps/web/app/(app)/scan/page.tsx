@@ -2,8 +2,8 @@
 import clsx from 'clsx';
 import { Camera, CheckCircle2, FileText, FileUp, ImageIcon, Loader2, Trash2, WifiOff } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { api, ApiError, fetcher, upload } from '@/lib/api';
 import { queuedUploads, queueUpload, removeQueuedUpload } from '@/lib/offline';
@@ -39,8 +39,29 @@ function fileIcon(f: File) {
   return FileText;
 }
 
-/** S3: upload or photograph a bill. Step 1 of 4. */
+interface Preset {
+  site: { id: string; name: string; district: { id: string; name: string }; entity: { id: string; name: string } };
+}
+
 export default function ScanPage() {
+  return (
+    <Suspense>
+      <Scan />
+    </Suspense>
+  );
+}
+
+/**
+ * S3: upload or photograph a bill. Step 1.
+ * Opened from a site (?siteId=&orderType=PO|WO) the site is fixed; opened from a purchase (?forBillId=) it takes the
+ * vendor's real quotation for that purchase.
+ */
+function Scan() {
+  const sp = useSearchParams();
+  const presetSiteId = sp.get('siteId');
+  const orderType = sp.get('orderType') === 'WO' ? 'WO' : sp.get('orderType') === 'PO' ? 'PO' : null;
+  const forBillId = sp.get('forBillId');
+  const { data: preset } = useSWR<Preset>(presetSiteId ? `/workspace/sites/${presetSiteId}` : null, fetcher);
   const t = useT();
   const router = useRouter();
   const toast = useToast();
@@ -117,19 +138,23 @@ export default function ScanPage() {
     setFiles(next);
   };
 
-  const ready = !!(entityId && districtId && siteId && files.length);
+  const eff = preset ? { entityId: preset.site.entity.id, districtId: preset.site.district.id, siteId: preset.site.id } : { entityId, districtId, siteId };
+  const effKind = forBillId ? 'QUOTATION' : kind;
+  const ready = !!(eff.entityId && eff.districtId && eff.siteId && files.length);
 
   async function submit() {
     if (!ready) return;
     setBusy(true);
     setPct(0);
-    const fields = { entityId, districtId, siteId, kind, ...(note.trim() ? { note: note.trim() } : {}) };
+    const fields: Record<string, string> = { ...eff, kind: effKind, ...(note.trim() ? { note: note.trim() } : {}) };
+    if (orderType && effKind === 'BILL') fields.orderType = orderType;
+    if (forBillId) fields.forBillId = forBillId;
     const form = new FormData();
     for (const [k, v] of Object.entries(fields)) form.append(k, v);
     for (const f of files) form.append('files', f);
     try {
       const r = await upload<{ files: { id: string; name: string; sameFileUploadedBefore: unknown }[] }>('/files', form, setPct);
-      rememberPrefs({ entityId, districtId, siteId });
+      rememberPrefs(eff);
       const dup = r.files.filter((f) => f.sameFileUploadedBefore);
       if (dup.length) toast.info(`${dup.map((d) => d.name).join(', ')} was uploaded before. You will be warned again before saving.`);
       setUploaded(r.files.map((f) => f.id));
@@ -156,12 +181,19 @@ export default function ScanPage() {
     return <EmptyState title="Viewing only" body="Your account can view bills and orders but not upload. Ask an admin if you need to scan bills." />;
   }
 
-  if (uploaded.length) return <Reading fileIds={uploaded} onMore={() => setUploaded([])} />;
+  if (uploaded.length) return <Reading fileIds={uploaded} onMore={() => setUploaded([])} backTo={forBillId ? `/purchases/${forBillId}` : presetSiteId ? `/sites/${presetSiteId}${orderType ? `?type=${orderType}` : ''}` : null} />;
 
   return (
     <div className="mx-auto max-w-2xl">
       <Stepper step={0} />
-      <PageHeader title={t('scanBill')} subtitle="Photograph the bill or pick the PDF the site sent. One PDF may hold several bills; they are split automatically." />
+      <PageHeader
+        title={forBillId ? 'Add a vendor quotation' : orderType === 'WO' ? 'Upload bill for a Work Order' : orderType === 'PO' ? 'Upload bill for a Purchase Order' : t('scanBill')}
+        subtitle={
+          forBillId
+            ? 'Photograph or pick the quotation the vendor actually sent. It is read like a bill and attached to this purchase.'
+            : 'Photograph the bill or pick the PDF the site sent. One PDF may hold several bills; they are split automatically.'
+        }
+      />
 
       {queued > 0 && (
         <div className="mb-4 flex items-center gap-2 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm text-attention">
@@ -218,6 +250,15 @@ export default function ScanPage() {
       )}
 
       <div className="card mt-5 space-y-4 p-4">
+        {preset ? (
+          <p className="text-sm">
+            <span className="text-ink-muted">Site </span>
+            <span className="font-semibold">{preset.site.name}</span>
+            <span className="text-ink-muted"> · {preset.site.district.name}</span>
+          </p>
+        ) : presetSiteId ? (
+          <p className="text-sm text-ink-muted">Loading site…</p>
+        ) : (
         <div className="grid gap-4 sm:grid-cols-2">
           {(entities?.length ?? 0) > 1 && (
             <Field label={t('entity')}>
@@ -253,6 +294,8 @@ export default function ScanPage() {
             />
           </Field>
         </div>
+        )}
+        {!forBillId && !orderType && (
         <fieldset>
           <legend className="label">This is a</legend>
           <div className="grid grid-cols-2 gap-2">
@@ -270,6 +313,7 @@ export default function ScanPage() {
             ))}
           </div>
         </fieldset>
+        )}
         <Field label={t('note')} help="For example: cement for block B, sent by the site engineer.">
           <input className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
         </Field>
@@ -286,7 +330,7 @@ export default function ScanPage() {
         </Button>
         {!ready && !busy && (
           <p className="mt-2 text-center text-xs text-ink-muted">
-            {!files.length ? 'Take a photo or choose a file to continue.' : !districtId ? 'Pick the district.' : !siteId ? 'Pick the site.' : ''}
+            {!files.length ? 'Take a photo or choose a file to continue.' : !eff.districtId ? 'Pick the district.' : !eff.siteId ? 'Pick the site.' : ''}
           </p>
         )}
       </div>
@@ -295,7 +339,7 @@ export default function ScanPage() {
 }
 
 /** After upload: show reading progress; open the bill when it is ready. The user may leave; a notification follows. */
-function Reading({ fileIds, onMore }: { fileIds: string[]; onMore: () => void }) {
+function Reading({ fileIds, onMore, backTo }: { fileIds: string[]; onMore: () => void; backTo: string | null }) {
   const router = useRouter();
   const [states, setStates] = useState<Record<string, FileStatus>>({});
   const [startedAt] = useState(() => Date.now());
@@ -381,8 +425,8 @@ function Reading({ fileIds, onMore }: { fileIds: string[]; onMore: () => void })
         <Button variant="secondary" onClick={onMore}>
           Scan another
         </Button>
-        <Link href="/bills" className="btn-ghost">
-          All bills
+        <Link href={backTo ?? '/bills'} className="btn-ghost">
+          {backTo?.startsWith('/purchases') ? 'Back to the purchase' : backTo ? 'Back to the site' : 'All bills'}
         </Link>
       </div>
     </div>

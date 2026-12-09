@@ -34,7 +34,8 @@ export function parseIndianDate(text: string | null | undefined): string | null 
 /** ISO yyyy-mm-dd -> dd-mm-yyyy for display */
 export function displayDate(isoDate: string | Date | null | undefined): string {
   if (!isoDate) return '';
-  const d = typeof isoDate === 'string' ? isoDate.slice(0, 10) : isoDate.toISOString().slice(0, 10);
+  // a plain date ("2026-11-30") is shown as is; a moment in time is shown as the calendar day in India
+  const d = typeof isoDate === 'string' && !isoDate.includes('T') ? isoDate.slice(0, 10) : toLocalIso(new Date(isoDate));
   const [y, m, day] = d.split('-');
   return `${day}-${m}-${y}`;
 }

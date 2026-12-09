@@ -1,7 +1,8 @@
 'use client';
 import clsx from 'clsx';
 import { Check, ChevronDown, Inbox, Loader2, Search, X } from 'lucide-react';
-import { ButtonHTMLAttributes, forwardRef, InputHTMLAttributes, ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ButtonHTMLAttributes, cloneElement, forwardRef, InputHTMLAttributes, isValidElement, ReactElement, ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 export function Button({
   variant = 'primary',
@@ -33,13 +34,28 @@ export function Field({
   className?: string;
   htmlFor?: string;
 }) {
+  // link the label and the help text to a single native control automatically (screen readers, getByLabel)
+  const auto = useId();
+  const native = !htmlFor && isValidElement(children) && ((typeof children.type === 'string' && ['input', 'textarea', 'select'].includes(children.type)) || children.type === Input || children.type === NumberInput);
+  const child = native ? (children as ReactElement<any>) : null;
+  const id = htmlFor ?? (child ? child.props.id ?? `f${auto}` : undefined);
+  const helpId = error || help ? `h${auto}` : undefined;
+  const content = child ? cloneElement(child, { id, 'aria-describedby': child.props['aria-describedby'] ?? helpId, 'aria-invalid': error ? true : child.props['aria-invalid'] }) : children;
   return (
     <div className={className}>
-      <label className="label" htmlFor={htmlFor}>
+      <label className="label" htmlFor={id}>
         {label}
       </label>
-      {children}
-      {error ? <p className="mt-1 text-xs font-medium text-danger">{error}</p> : help ? <p className="help">{help}</p> : null}
+      {content}
+      {error ? (
+        <p id={helpId} className="mt-1 text-xs font-medium text-danger">
+          {error}
+        </p>
+      ) : help ? (
+        <p id={helpId} className="help">
+          {help}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -298,9 +314,9 @@ export function StatusBadge({ status }: { status: string }) {
   return <span className={clsx('chip', STATUS_STYLE[status] ?? 'bg-navy-50 text-navy-700')}>{STATUS_LABEL[status] ?? status}</span>;
 }
 
-/** Guided steps: Upload, Check bill, Create order, Done. */
-export function Stepper({ step }: { step: 0 | 1 | 2 | 3 }) {
-  const steps = ['Upload', 'Check bill', 'Create order', 'Done'];
+/** Guided steps: Upload, Check bill, Quotation, Order, Done. */
+export function Stepper({ step }: { step: 0 | 1 | 2 | 3 | 4 }) {
+  const steps = ['Upload', 'Check bill', 'Quotation', 'Order', 'Done'];
   return (
     <nav aria-label="Progress" className="mb-5">
       <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-navy-50">
@@ -324,8 +340,9 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
-  if (!open) return null;
-  return (
+  if (!open || typeof document === 'undefined') return null;
+  // rendered at the root so an animated (transformed) page cannot clip or offset it
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-navy-950/40 p-0 sm:items-center sm:p-4" onClick={onClose}>
       <div
         role="dialog"
@@ -343,7 +360,8 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
         <div className="px-5 py-4">{children}</div>
         {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-3 safe-bottom">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

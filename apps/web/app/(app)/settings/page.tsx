@@ -1,5 +1,5 @@
 'use client';
-import { Building2, ChevronRight, Database, FileStack, History, KeyRound, ScanText, Users } from 'lucide-react';
+import { Building2, CalendarRange, ChevronRight, Database, FileStack, History, KeyRound, ScanText, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
@@ -9,6 +9,7 @@ export default function SettingsPage() {
   const t = useT();
   const { can } = useSession();
   const items = [
+    { href: '/settings/workspace', icon: CalendarRange, title: 'Financial years', body: 'Which years are offered when people open the app.', show: can('manageDistricts') },
     { href: '/settings/districts', icon: Building2, title: t('districts'), body: 'Codes, next numbers, reset period, header address. Import or export CSV.', show: true },
     { href: '/settings/masters', icon: Database, title: t('masters'), body: 'Organisation, sites, vendors, items, units and tax rates.', show: true },
     { href: '/settings/templates', icon: FileStack, title: t('templates'), body: 'Design the PO / WO header with live preview.', show: can('manageTemplates') },

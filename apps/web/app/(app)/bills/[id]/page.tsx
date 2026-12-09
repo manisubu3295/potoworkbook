@@ -40,6 +40,9 @@ interface BillResponse {
   gate: { ok: boolean; missing: string[]; problems: string[] } | null;
   siteId: string;
   districtId: string;
+  orderId: string | null;
+  orderType: 'PO' | 'WO' | null;
+  forBillId: string | null;
   updatedAt: string;
   file: { id: string; originalName: string; note: string | null; status: string; error: string | null };
   site: { id: string; name: string } | null;
@@ -936,15 +939,19 @@ function Done({ bill, data, total, suggestVendor, onEdit }: { bill: BillResponse
         )}
         <div className="mt-6 flex flex-col gap-2">
           {bill.kind === 'BILL' ? (
-            <Link href={`/orders/new?billId=${bill.id}`} className="btn-primary text-base">
-              Create PO or WO from this bill
+            <Link href={`/purchases/${bill.id}`} className="btn-primary text-base">
+              {bill.orderId ? 'Open the purchase' : 'Next: quotations'}
+            </Link>
+          ) : bill.forBillId ? (
+            <Link href={`/purchases/${bill.forBillId}`} className="btn-primary text-base">
+              Back to the purchase
             </Link>
           ) : (
             <Link href="/bills?status=REVIEWED" className="btn-primary text-base">
               Back to bills
             </Link>
           )}
-          <Link href="/scan" className="btn-secondary">
+          <Link href={bill.siteId ? `/scan?siteId=${bill.siteId}${bill.orderType ? `&orderType=${bill.orderType}` : ''}` : '/scan'} className="btn-secondary">
             Scan next bill
           </Link>
           {bill.status !== 'PO_CREATED' && (

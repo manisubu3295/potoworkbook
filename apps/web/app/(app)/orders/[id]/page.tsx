@@ -1,0 +1,653 @@
+'use client';
+import clsx from 'clsx';
+import { AlertTriangle, BadgeCheck, ChevronLeft, ChevronRight, Copy, Eye, FileDown, History, Lock, MessageCircle, Paperclip, Pencil, Plus, Send, Trash2, Undo2, X } from 'lucide-react';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import useSWR from 'swr';
+import { displayDate, toLocalIso } from '@pow/core';
+import type { OrderContent } from '@pow/core';
+import { api, fetcher, upload } from '@/lib/api';
+import { saveLabel, useAutosave } from '@/lib/autosave';
+import { loadDraft } from '@/lib/offline';
+import { useSession } from '@/lib/session';
+import { useToast } from '@/components/toast';
+import { DocEditor, totalsOf } from '@/components/doc/DocEditor';
+import { inr } from '@/components/review/model';
+import { Button, ConfirmDialog, EmptyState, Field, Modal, Skeleton, StatusBadge, Stepper } from '@/components/ui';
+
+interface OrderResponse {
+  id: string;
+  type: 'PO' | 'WO';
+  status: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'CANCELLED';
+  number: string | null;
+  revision: number;
+  draftRef: string;
+  docDate: string;
+  billDate: string | null;
+  ratified: boolean;
+  billId: string | null;
+  noQuotationReason: string | null;
+  cancelReason: string | null;
+  returnReason?: string | null;
+  content: OrderContent;
+  updatedAt: string;
+  site: { id: string; name: string } | null;
+  district: { name: string; code: string } | null;
+  entity: { name: string; shortCode: string } | null;
+  bill: { id: string; billNo: string | null; billDate: string | null; vendorName: string | null; grandTotal: string | null } | null;
+  revisions: { revision: number; reason: string; grandTotal: string; createdAt: string }[];
+  attachments: { id: string; name: string; size: number; createdAt: string }[];
+  quotations: { id: string; number: string | null; status: string; grandTotal: string }[];
+  templates: { id: string; name: string; isDefault: boolean }[];
+  template: { templateId: string; version: number } | null;
+  createdByName?: string;
+  approvedByName?: string;
+  canEdit: boolean;
+  canApprove: boolean;
+  canAmend: boolean;
+  canCancel: boolean;
+  billDateLocked: boolean;
+}
+
+interface Doc {
+  content: OrderContent;
+  billDate: string | null;
+  templateId: string | null;
+  noQuotationReason: string | null;
+}
+
+const fmt = (d: string | null | undefined) => displayDate(d) || '—';
+const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+export default function OrderPage() {
+  const { id } = useParams<{ id: string }>();
+  const { data, error, mutate } = useSWR<OrderResponse>(`/orders/${id}`, fetcher, { revalidateOnFocus: false });
+  if (error) return <EmptyState title="Order not found" body={error.message} action={<Link href="/orders" className="btn-secondary">All orders</Link>} />;
+  if (!data) return <Skeleton className="h-96" />;
+  return <OrderEditor key={`${data.id}:${data.status}:${data.revision}`} order={data} reload={() => mutate()} />;
+}
+
+function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => void }) {
+  const router = useRouter();
+  const toast = useToast();
+  const { me } = useSession();
+  const [amending, setAmending] = useState(false);
+  const editable = order.canEdit || amending;
+  const [doc, setDoc] = useState<Doc>(() => ({
+    content: order.content,
+    billDate: order.billDate ? order.billDate.slice(0, 10) : null,
+    templateId: order.template?.templateId ?? null,
+    noQuotationReason: order.noQuotationReason,
+  }));
+  const [view, setView] = useState<'edit' | 'preview'>(order.canEdit ? 'edit' : 'preview');
+  const [previewKey, setPreviewKey] = useState(0);
+  const [confirm, setConfirm] = useState<null | 'approve' | 'cancel' | 'return' | 'amend'>(null);
+  const [busy, setBusy] = useState(false);
+  const save = useAutosave<Doc>(
+    `order:${order.id}`,
+    `/orders/${order.id}`,
+    (d) => ({ content: d.content, templateId: d.templateId ?? undefined, noQuotationReason: d.noQuotationReason, ...(order.billDateLocked ? {} : { billDate: d.billDate }) }),
+    doc,
+    order.canEdit && !amending,
+    (r) => {
+      if (r?.status && r.status !== order.status) reload();
+      setPreviewKey((k) => k + 1);
+    },
+  );
+
+  // a draft kept on this phone (offline) wins over the server copy if it is newer
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || !order.canEdit) return;
+    restored.current = true;
+    loadDraft<Doc>(`order:${order.id}`).then((d) => {
+      if (d && d.savedAt > Date.parse(order.updatedAt)) {
+        save.markDirty();
+        setDoc(d.data);
+        toast.info('Restored changes saved on this phone.');
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const change = (fn: (d: Doc) => Doc) => {
+    if (order.canEdit && !amending) save.markDirty();
+    setDoc(fn);
+  };
+  const setC = (patch: Partial<OrderContent>) => change((d) => ({ ...d, content: { ...d.content, ...patch } }));
+  const c = doc.content;
+  const totals = totalsOf(c as any);
+  const isWO = order.type === 'WO';
+  const name = order.number ? `${order.number}${order.revision ? `-R${order.revision}` : ''}` : order.draftRef;
+  const ratified = !!doc.billDate && doc.billDate < toLocalIso(new Date(order.docDate)) ? true : order.billDateLocked ? order.ratified : false;
+
+  const flush = async () => {
+    if (!save.isDirty()) return;
+    await api(`/orders/${order.id}`, { method: 'PUT', json: { content: doc.content, templateId: doc.templateId ?? undefined, noQuotationReason: doc.noQuotationReason, ...(order.billDateLocked ? {} : { billDate: doc.billDate }) } });
+  };
+  const act = async (path: string, body?: unknown, ok?: string) => {
+    setBusy(true);
+    try {
+      await flush();
+      const r = await api<any>(`/orders/${order.id}/${path}`, { method: 'POST', json: body ?? {} });
+      if (ok) toast.ok(ok.replace('{number}', r?.number ?? ''));
+      reload();
+      return r;
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+      setConfirm(null);
+    }
+  };
+
+  const share = async () => {
+    try {
+      const r = await api<{ path: string; text: string }>(`/orders/${order.id}/share`, { method: 'POST' });
+      const url = `${window.location.origin}${r.path}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(`${r.text}\n${url}`)}`, '_blank', 'noopener');
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl pb-32">
+      {order.billId && <Stepper step={order.status === 'APPROVED' ? 4 : 3} />}
+      {order.site && (
+        <Link href={`/sites/${order.site.id}?type=${order.type}`} className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
+          <ChevronLeft className="h-4 w-4" /> {order.site.name}
+        </Link>
+      )}
+      <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-ink-muted">{isWO ? 'Work Order' : 'Purchase Order'}</p>
+          <h1 className="h-page truncate tabular-nums">{name}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <StatusBadge status={order.status} />
+            {ratified && <span className="chip border border-attention-ring bg-attention-bg text-attention">Ratified after purchase</span>}
+            {order.canEdit && !amending && <span className={clsx('text-xs', save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <div role="tablist" aria-label="View" className="flex rounded-lg bg-navy-50/70 p-1 text-sm">
+            {(['edit', 'preview'] as const).map((v) => (
+              <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={clsx('flex min-h-[36px] items-center gap-1.5 rounded-md px-3', view === v ? 'bg-white font-semibold text-navy-800 shadow-card' : 'text-ink-muted')}>
+                {v === 'edit' ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {v === 'edit' ? (editable ? 'Edit' : 'Details') : 'Preview'}
+              </button>
+            ))}
+          </div>
+          <a href={`/api/orders/${order.id}/pdf`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]">
+            <FileDown className="h-4 w-4" /> PDF
+          </a>
+          <Button variant="secondary" onClick={share} aria-label="Share on WhatsApp">
+            <MessageCircle className="h-4 w-4" /> Share
+          </Button>
+        </div>
+      </div>
+
+      {save.error && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger">{save.error}</p>}
+      {order.status === 'CANCELLED' && (
+        <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm">
+          Cancelled{order.cancelReason ? `: ${order.cancelReason}` : ''}. The number stays used and is never given again.
+        </p>
+      )}
+      {order.returnReason && order.status === 'DRAFT' && (
+        <p className="mt-3 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">Sent back by the approver: {order.returnReason}</p>
+      )}
+      {amending && (
+        <p className="mt-3 flex items-center gap-2 rounded-lg border border-navy-200 bg-navy-50 px-3 py-2 text-sm">
+          <Pencil className="h-4 w-4" /> Amending. Saving creates revision R{order.revision + 1}; the number stays the same and the workbook gets adjusting entries.
+        </p>
+      )}
+
+      {view === 'preview' ? (
+        <div className="card mt-4 overflow-hidden">
+          <iframe key={previewKey} title="Document preview" src={`/api/orders/${order.id}/preview`} className="h-[75vh] w-full bg-white" />
+        </div>
+      ) : (
+        <div className="mt-4 space-y-5">
+          <section className="card grid gap-4 p-4 sm:grid-cols-2" aria-label="Document">
+            <Field label="Title">
+              <input className="input" value={c.title} readOnly={!editable} onChange={(e) => setC({ title: e.target.value })} />
+            </Field>
+            <Field label="Header template">
+              <select className="input" value={doc.templateId ?? ''} disabled={!order.canEdit} onChange={(e) => change((d) => ({ ...d, templateId: e.target.value || null }))}>
+                {order.templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                    {t.isDefault ? ' (default)' : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Order date" help="Set by the system on the day the order is made. It cannot be changed.">
+              <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
+                <Lock className="h-4 w-4" /> {fmt(order.docDate)}
+              </div>
+            </Field>
+            <Field label="Bill date" help={order.billDateLocked ? 'The date printed on the vendor’s bill.' : 'The date on the vendor’s bill, if there is one.'}>
+              {order.billDateLocked ? (
+                <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
+                  <Lock className="h-4 w-4" /> {fmt(doc.billDate)}
+                </div>
+              ) : (
+                <input type="date" className="input" value={doc.billDate ?? ''} max={todayIso()} readOnly={!order.canEdit} onChange={(e) => change((d) => ({ ...d, billDate: e.target.value || null }))} />
+              )}
+            </Field>
+            {ratified && (
+              <p className="flex items-start gap-2 rounded-lg bg-attention-bg px-3 py-2 text-sm sm:col-span-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-attention" /> The bill is dated before this order, so the order and its PDF carry the mark “Ratified after purchase”.
+              </p>
+            )}
+          </section>
+
+          <section className="card space-y-3 p-4" aria-labelledby="vendor-h">
+            <h2 id="vendor-h" className="h-section">
+              {isWO ? 'Contractor' : 'Vendor'}
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Name">
+                <input className="input" value={c.vendor?.name ?? ''} readOnly={!editable} onChange={(e) => setC({ vendor: { ...c.vendor, name: e.target.value } })} />
+              </Field>
+              <Field label="GSTIN">
+                <input className="input uppercase" maxLength={15} value={c.vendor?.gstin ?? ''} readOnly={!editable} onChange={(e) => setC({ vendor: { ...c.vendor, gstin: e.target.value.toUpperCase() || null } })} />
+              </Field>
+              <Field label="Address" className="sm:col-span-2">
+                <textarea className="input min-h-[64px]" value={c.vendor?.address ?? ''} readOnly={!editable} onChange={(e) => setC({ vendor: { ...c.vendor, address: e.target.value || null } })} />
+              </Field>
+              <Field label="Phone">
+                <input className="input" inputMode="tel" value={c.vendor?.phone ?? ''} readOnly={!editable} onChange={(e) => setC({ vendor: { ...c.vendor, phone: e.target.value || null } })} />
+              </Field>
+              <Field label="Email">
+                <input className="input" type="email" value={c.vendor?.email ?? ''} readOnly={!editable} onChange={(e) => setC({ vendor: { ...c.vendor, email: e.target.value || null } })} />
+              </Field>
+            </div>
+          </section>
+
+          <section className="card space-y-3 p-4" aria-labelledby="ref-h">
+            <h2 id="ref-h" className="h-section">
+              Reference
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-[1fr_180px]">
+              <Field label="Reference line" help="For example: With reference to your quotation">
+                <input className="input" value={c.referenceText ?? ''} readOnly={!editable} onChange={(e) => setC({ referenceText: e.target.value || null })} />
+              </Field>
+              <Field label="Reference date" help="Only if you know it">
+                <div className="flex gap-1">
+                  <input type="date" className="input" value={c.referenceDate ?? ''} readOnly={!editable} onChange={(e) => setC({ referenceDate: e.target.value || null })} />
+                  {editable && c.referenceDate && (
+                    <button aria-label="Clear reference date" className="rounded-lg px-2 text-ink-muted hover:text-danger" onClick={() => setC({ referenceDate: null })}>
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </Field>
+              <Field label="Indent no.">
+                <input className="input" value={c.indentNo ?? ''} readOnly={!editable} onChange={(e) => setC({ indentNo: e.target.value || null })} />
+              </Field>
+              <Field label="Site name on the document">
+                <input className="input" value={c.siteName ?? ''} readOnly={!editable} onChange={(e) => setC({ siteName: e.target.value || null })} />
+              </Field>
+              <Field label="Subject" className="sm:col-span-2">
+                <input className="input" value={c.subject ?? ''} readOnly={!editable} onChange={(e) => setC({ subject: e.target.value || null })} />
+              </Field>
+              {isWO && (
+                <Field label="Period of work" className="sm:col-span-2" help="Free text, e.g. 01-04-2026 to 15-06-2026">
+                  <input className="input" value={c.period ?? ''} readOnly={!editable} onChange={(e) => setC({ period: e.target.value || null })} />
+                </Field>
+              )}
+            </div>
+          </section>
+
+          <details className="card group p-4">
+            <summary className="flex min-h-[32px] cursor-pointer list-none items-center justify-between text-sm">
+              <span>
+                <span className="h-section">Addresses and letterhead</span>
+                <span className="text-ink-muted"> · bill to {c.billTo?.name ?? '—'}</span>
+              </span>
+              <ChevronRight className="h-4 w-4 transition group-open:rotate-90" />
+            </summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Field label="Bill to: name">
+                <input className="input" value={c.billTo?.name ?? ''} readOnly={!editable} onChange={(e) => setC({ billTo: { ...c.billTo, name: e.target.value || null } })} />
+              </Field>
+              <Field label="Bill to: GSTIN">
+                <input className="input uppercase" maxLength={15} value={c.billTo?.gstin ?? ''} readOnly={!editable} onChange={(e) => setC({ billTo: { ...c.billTo, gstin: e.target.value.toUpperCase() || null } })} />
+              </Field>
+              <Field label="Bill to: address">
+                <textarea className="input min-h-[64px]" value={c.billTo?.address ?? ''} readOnly={!editable} onChange={(e) => setC({ billTo: { ...c.billTo, address: e.target.value || null } })} />
+              </Field>
+              <Field label="Deliver to (site)">
+                <textarea className="input min-h-[64px]" value={c.deliverTo ?? ''} readOnly={!editable} onChange={(e) => setC({ deliverTo: e.target.value || null })} />
+              </Field>
+              <Field label="Send bills to" className="sm:col-span-2">
+                <textarea className="input min-h-[48px]" value={c.billTo?.sendBillsTo ?? ''} readOnly={!editable} onChange={(e) => setC({ billTo: { ...c.billTo, sendBillsTo: e.target.value || null } })} />
+              </Field>
+              <Field label="Letterhead: organisation name">
+                <input className="input" value={c.header?.orgName ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, orgName: e.target.value } })} />
+              </Field>
+              <Field label="Letterhead: trust line">
+                <input className="input" value={c.header?.trustLine ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, trustLine: e.target.value || null } })} />
+              </Field>
+              <Field label="Letterhead: address" help="Blank uses the template / district address">
+                <textarea className="input min-h-[48px]" value={c.header?.address ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, address: e.target.value || null } })} />
+              </Field>
+              <div className="grid gap-3">
+                <Field label="Letterhead: phones">
+                  <input className="input" value={c.header?.phones ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, phones: e.target.value || null } })} />
+                </Field>
+                <Field label="Letterhead: email">
+                  <input className="input" value={c.header?.email ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, email: e.target.value || null } })} />
+                </Field>
+              </div>
+            </div>
+          </details>
+
+          <DocEditor
+            value={c as any}
+            editable={editable}
+            workOrder={isWO}
+            userName={me?.name}
+            onChange={(fn) => change((d) => ({ ...d, content: fn(d.content as any) as any }))}
+            onRemoved={(msg, undo) => toast.ok(msg, { undo })}
+          />
+
+          <section className="card space-y-3 p-4" aria-labelledby="terms-h">
+            <div className="flex items-center justify-between">
+              <h2 id="terms-h" className="h-section">
+                Terms
+              </h2>
+              {editable && (
+                <Button variant="ghost" className="min-h-[40px]" onClick={() => setC({ terms: [...(c.terms ?? []), ''] })}>
+                  <Plus className="h-4 w-4" /> Add term
+                </Button>
+              )}
+            </div>
+            {!(c.terms ?? []).length && <p className="help">No terms.</p>}
+            <ol className="space-y-2">
+              {(c.terms ?? []).map((t, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <span className="mt-3 w-5 text-xs text-ink-faint">{i + 1}.</span>
+                  <textarea aria-label={`Term ${i + 1}`} className="input min-h-[44px] flex-1" rows={1} value={t} readOnly={!editable} onChange={(e) => setC({ terms: (c.terms ?? []).map((x, j) => (j === i ? e.target.value : x)) })} />
+                  {editable && (
+                    <button
+                      aria-label={`Delete term ${i + 1}`}
+                      className="mt-1 rounded-lg p-2.5 text-ink-muted hover:text-danger"
+                      onClick={() => {
+                        const before = c.terms ?? [];
+                        setC({ terms: before.filter((_, j) => j !== i) });
+                        toast.ok('Term deleted', { undo: () => setC({ terms: before }) });
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ol>
+            <Field label="Notes">
+              <textarea className="input min-h-[64px]" value={c.notes ?? ''} readOnly={!editable} onChange={(e) => setC({ notes: e.target.value || null })} />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Signatory label">
+                <input className="input" value={c.signatory?.label ?? ''} readOnly={!editable} onChange={(e) => setC({ signatory: { ...c.signatory, label: e.target.value } })} />
+              </Field>
+              <Field label="Signatory name">
+                <input className="input" value={c.signatory?.name ?? ''} readOnly={!editable} onChange={(e) => setC({ signatory: { ...c.signatory, label: c.signatory?.label ?? '', name: e.target.value || null } })} />
+              </Field>
+              <Field label="Designation">
+                <input className="input" value={c.signatory?.designation ?? ''} readOnly={!editable} onChange={(e) => setC({ signatory: { ...c.signatory, label: c.signatory?.label ?? '', designation: e.target.value || null } })} />
+              </Field>
+            </div>
+          </section>
+
+          {!order.billId && (
+            <section className="card p-4" aria-labelledby="nq-h">
+              <h2 id="nq-h" className="h-section">
+                Quotation
+              </h2>
+              <Field label="No quotation obtained: reason" help="Needed before sending for approval, unless a quotation is attached below." className="mt-2">
+                <textarea className="input min-h-[56px]" value={doc.noQuotationReason ?? ''} readOnly={!order.canEdit} onChange={(e) => change((d) => ({ ...d, noQuotationReason: e.target.value || null }))} />
+              </Field>
+            </section>
+          )}
+
+          <Attachments order={order} reload={reload} />
+          <HistoryPanel order={order} />
+        </div>
+      )}
+
+      {/* sticky footer: total and the one primary action */}
+      <div className="fixed inset-x-0 bottom-[64px] z-20 border-t border-line bg-white/95 px-4 py-3 backdrop-blur md:bottom-0 md:left-60">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2">
+          <div className="mr-auto">
+            <p className="text-xs text-ink-muted">
+              Taxable {inr(totals.taxable)} · GST {inr(totals.totalTax)}
+            </p>
+            <p className="text-lg font-semibold tabular-nums">{inr(totals.grandTotal)}</p>
+          </div>
+          {amending ? (
+            <>
+              <Button variant="secondary" onClick={() => (setAmending(false), setDoc({ ...doc, content: order.content }))}>
+                Discard
+              </Button>
+              <Button onClick={() => setConfirm('amend')}>Save revision R{order.revision + 1}</Button>
+            </>
+          ) : (
+            <>
+              {order.status !== 'DRAFT' && order.status !== 'PENDING_APPROVAL' && (
+                <Button
+                  variant="ghost"
+                  onClick={async () => {
+                    try {
+                      const r = await api<{ id: string }>(`/orders/${order.id}/clone`, { method: 'POST' });
+                      toast.ok('Copied to a new draft');
+                      router.push(`/orders/${r.id}`);
+                    } catch (e) {
+                      toast.error(e);
+                    }
+                  }}
+                >
+                  <Copy className="h-4 w-4" /> Clone
+                </Button>
+              )}
+              {order.canCancel && (
+                <Button variant="ghost" className="text-danger" onClick={() => setConfirm('cancel')}>
+                  Cancel order
+                </Button>
+              )}
+              {order.canAmend && (
+                <Button variant="secondary" onClick={() => (setAmending(true), setView('edit'))}>
+                  <Pencil className="h-4 w-4" /> Amend
+                </Button>
+              )}
+              {order.canApprove && (
+                <>
+                  <Button variant="secondary" onClick={() => setConfirm('return')}>
+                    <Undo2 className="h-4 w-4" /> Send back
+                  </Button>
+                  <Button loading={busy} onClick={() => setConfirm('approve')}>
+                    <BadgeCheck className="h-4 w-4" /> Approve
+                  </Button>
+                </>
+              )}
+              {order.status === 'DRAFT' && order.canEdit && (
+                <Button loading={busy} onClick={() => act('submit', undefined, 'Sent for approval')}>
+                  <Send className="h-4 w-4" /> Send for approval
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirm === 'approve'}
+        title={`Approve this ${isWO ? 'Work Order' : 'Purchase Order'}?`}
+        body={`It gets the next ${order.district?.name ?? ''} number and its lines go to the workbook. Approval cannot be undone; later changes need an amendment with a reason.`}
+        confirmLabel="Approve and number"
+        onConfirm={() => act('approve', undefined, 'Approved: {number}')}
+        onClose={() => setConfirm(null)}
+      />
+      <ReasonDialog
+        open={confirm === 'cancel'}
+        title="Cancel this order?"
+        body="The number stays used and is marked Cancelled. Workbook entries are reversed. This cannot be undone."
+        label="Cancel order"
+        danger
+        onSubmit={(reason) => act('cancel', { reason }, 'Order cancelled')}
+        onClose={() => setConfirm(null)}
+      />
+      <ReasonDialog open={confirm === 'return'} title="Send back to the creator?" body="It returns to draft so it can be corrected." label="Send back" onSubmit={(reason) => act('return', { reason }, 'Sent back')} onClose={() => setConfirm(null)} />
+      <ReasonDialog
+        open={confirm === 'amend'}
+        title={`Save revision R${order.revision + 1}?`}
+        body="The number stays the same; the PDF shows the revision. The workbook gets adjusting entries."
+        label="Save revision"
+        onSubmit={async (reason) => {
+          const r = await act('amend', { reason, content: doc.content }, `Saved revision R${order.revision + 1}`);
+          if (r) setAmending(false);
+        }}
+        onClose={() => setConfirm(null)}
+      />
+    </div>
+  );
+}
+
+function ReasonDialog({ open, title, body, label, danger, onSubmit, onClose }: { open: boolean; title: string; body: string; label: string; danger?: boolean; onSubmit: (reason: string) => void; onClose: () => void }) {
+  const [reason, setReason] = useState('');
+  useEffect(() => setReason(''), [open]);
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Keep
+          </Button>
+          <Button variant={danger ? 'danger' : 'primary'} disabled={reason.trim().length < 3} onClick={() => onSubmit(reason.trim())}>
+            {label}
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-ink-muted">{body}</p>
+      <Field label="Reason" help="Required. It is kept in the history.">
+        <textarea className="input min-h-[64px]" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+      </Field>
+    </Modal>
+  );
+}
+
+function Attachments({ order, reload }: { order: OrderResponse; reload: () => void }) {
+  const toast = useToast();
+  const ref = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="card p-4" aria-labelledby="att-h">
+      <div className="flex items-center justify-between">
+        <h2 id="att-h" className="h-section">
+          Attachments
+        </h2>
+        {order.status !== 'CANCELLED' && (
+          <Button variant="ghost" className="min-h-[40px]" loading={busy} onClick={() => ref.current?.click()}>
+            <Paperclip className="h-4 w-4" /> Attach file
+          </Button>
+        )}
+        <input
+          ref={ref}
+          type="file"
+          className="hidden"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            setBusy(true);
+            try {
+              const form = new FormData();
+              form.append('file', f);
+              await upload(`/orders/${order.id}/attachments`, form);
+              toast.ok('File attached');
+              reload();
+            } catch (err) {
+              toast.error(err);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </div>
+      <ul className="mt-2 space-y-1 text-sm">
+        {order.bill && (
+          <li>
+            <Link href={`/bills/${order.bill.id}`} className="text-navy-700 underline-offset-2 hover:underline">
+              Vendor bill {order.bill.billNo ?? ''} ({fmt(order.bill.billDate)})
+            </Link>
+          </li>
+        )}
+        {order.quotations.map((q) => (
+          <li key={q.id}>
+            <Link href={`/quotations/${q.id}`} className="text-navy-700 underline-offset-2 hover:underline">
+              Quotation {q.number ?? '(draft)'}
+            </Link>
+          </li>
+        ))}
+        {order.bill && (
+          <li>
+            <Link href={`/purchases/${order.bill.id}`} className="text-navy-700 underline-offset-2 hover:underline">
+              All quotations for this purchase
+            </Link>
+          </li>
+        )}
+        {order.attachments.map((a) => (
+          <li key={a.id}>
+            <a href={`/api/orders/${order.id}/attachments/${a.id}`} target="_blank" rel="noreferrer" className="text-navy-700 underline-offset-2 hover:underline">
+              {a.name}
+            </a>{' '}
+            <span className="text-xs text-ink-muted">({Math.ceil(a.size / 1024)} KB)</span>
+          </li>
+        ))}
+        {!order.bill && !order.attachments.length && <li className="help">No files attached.</li>}
+      </ul>
+    </section>
+  );
+}
+
+function HistoryPanel({ order }: { order: OrderResponse }) {
+  const [open, setOpen] = useState(false);
+  const { data } = useSWR<{ id: string; action: string; user: string | null; at: string }[]>(open ? `/orders/${order.id}/history` : null, fetcher);
+  return (
+    <details className="card p-4" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="flex min-h-[32px] cursor-pointer list-none items-center gap-2">
+        <History className="h-4 w-4 text-navy-700" />
+        <span className="h-section">History</span>
+        <span className="text-xs text-ink-muted">
+          made by {order.createdByName ?? '—'}
+          {order.approvedByName ? ` · approved by ${order.approvedByName}` : ''}
+        </span>
+      </summary>
+      {order.revisions.length > 0 && (
+        <ul className="mt-3 space-y-1 text-sm">
+          {order.revisions.map((r) => (
+            <li key={r.revision}>
+              <span className="font-medium">R{r.revision}</span> · {fmt(r.createdAt)} · {r.reason} · was {inr(Number(r.grandTotal))}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ul className="mt-3 space-y-1 text-xs text-ink-muted">
+        {(data ?? []).map((l) => (
+          <li key={l.id}>
+            {new Date(l.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} · {l.action.toLowerCase()} · {l.user ?? 'system'}
+          </li>
+        ))}
+        {open && !data && <li>Loading…</li>}
+      </ul>
+    </details>
+  );
+}

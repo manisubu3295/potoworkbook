@@ -78,3 +78,25 @@ export function withRevision(number: string, revision: number): string {
 export function draftRef(id: number): string {
   return `DRAFT-${String(id).padStart(4, '0')}`;
 }
+
+/** "26-27" for the financial year starting 1 April 2026. */
+export const fyLabel = (startYear: number) => `${String(startYear % 100).padStart(2, '0')}-${String((startYear + 1) % 100).padStart(2, '0')}`;
+
+/** Parse "26-27" or "2026-27" or "2026-2027" to the start year (2026). */
+export function fyStart(label: string): number | null {
+  const m = label.trim().match(/^(\d{2}|\d{4})\s*-\s*(\d{2}|\d{4})$/);
+  if (!m) return null;
+  const a = m[1].length === 2 ? 2000 + Number(m[1]) : Number(m[1]);
+  const b = m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2]);
+  return b === a + 1 ? a : null;
+}
+
+/** Calendar range of a financial year (1 April to 31 March), ISO dates inclusive. */
+export function fyRange(startYear: number): { from: string; to: string } {
+  return { from: `${startYear}-04-01`, to: `${startYear + 1}-03-31` };
+}
+
+/** Financial years offered on the year picker: `span` years from `firstStart`. */
+export function fyOptions(firstStart: number, span: number): { start: number; label: string }[] {
+  return Array.from({ length: Math.max(1, span) }, (_, i) => ({ start: firstStart + i, label: fyLabel(firstStart + i) }));
+}

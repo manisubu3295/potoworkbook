@@ -115,6 +115,7 @@ model Entity {
   poPattern  String     @default("{ENTITY}{DISTRICT}/{FY}/{SEQ}")
   woPattern  String     @default("{ENTITY}{DISTRICT}/WO/{FY}/{SEQ}")
   estPattern String     @default("{ENTITY}{DISTRICT}/EST/{FY}/{SEQ}")
+  qtPattern  String     @default("{ENTITY}/QT/{FY}/{SEQ}")
   separator  String     @default("/")
   active     Boolean    @default(true)
   createdAt  DateTime   @default(now())
@@ -186,14 +187,23 @@ model IssuedNumber {
 }
 
 model Site {
-  id         String   @id @default(cuid())
-  districtId String
-  name       String
-  address    String?
-  contact    String?
-  active     Boolean  @default(true)
-  createdAt  DateTime @default(now())
-  district   District @relation(fields: [districtId], references: [id])
+  id             String    @id @default(cuid())
+  districtId     String
+  name           String
+  /// site (delivery) address
+  address        String?
+  contact        String?
+  /// "Bill to" name and address printed on orders (defaults to the entity)
+  billingName    String?
+  billingAddress String?
+  billingGstin   String?
+  /// address the vendor sends the bill to, if different
+  billAddress    String?
+  setupAt        DateTime?
+  setupById      String?
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  district       District  @relation(fields: [districtId], references: [id])
 
   @@unique([districtId, name])
 }
@@ -261,6 +271,8 @@ model SourceFile {
   progress     Int        @default(0)
   error        String?
   orderId      String?
+  orderType    DocType?
+  forBillId    String?
   uploadedById String
   createdAt    DateTime   @default(now())
   bills        Bill[]
@@ -291,6 +303,12 @@ model Bill {
   grandTotal     Decimal?        @db.Decimal(14, 2)
   duplicateOfId  String?
   orderId        String?
+  /// PO or WO chosen when the bill was uploaded
+  orderType      DocType?
+  /// for a vendor quotation (kind QUOTATION): the bill of the purchase it belongs to
+  forBillId      String?
+  /// recorded when no quotation was obtained for this purchase
+  noQuotationReason String?
   createdById    String
   reviewedById   String?
   reviewedAt     DateTime?
@@ -301,6 +319,8 @@ model Bill {
 
   @@index([vendorGstin, billNo])
   @@index([districtId, status])
+  @@index([siteId, billDate])
+  @@index([forBillId])
 }
 
 model ExtractionLog {
@@ -538,4 +558,70 @@ model ShareLink {
   expiresAt DateTime
   createdById String
   createdAt DateTime @default(now())
+}
+
+enum QuotationStatus {
+  DRAFT
+  ISSUED
+  CANCELLED
+}
+
+/// Quotation issued by one of the client's own entities to the entity that issues the PO/WO.
+/// Letterhead and GSTIN always come from the issuer Entity; the document date is the real creation date.
+model Quotation {
+  id             String          @id @default(cuid())
+  seqId          Int             @default(autoincrement()) @unique
+  status         QuotationStatus @default(DRAFT)
+  number         String?
+  issuerEntityId String
+  toEntityId     String
+  districtId     String
+  siteId         String
+  /// the purchase bill this quotation belongs to (at most one entity quotation per bill)
+  billId         String?         @unique
+  orderId        String?
+  templateVersionId String?
+  /// real creation date (system); never editable
+  docDate        DateTime        @default(now())
+  content        Json
+  taxable        Decimal         @default(0) @db.Decimal(14, 2)
+  totalTax       Decimal         @default(0) @db.Decimal(14, 2)
+  grandTotal     Decimal         @default(0) @db.Decimal(14, 2)
+  createdById    String
+  issuedById     String?
+  issuedAt       DateTime?
+  cancelReason   String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([siteId])
+}
+
+/// A request sent to a vendor for a genuine quotation (WhatsApp link or email).
+model QuotationRequest {
+  id          String   @id @default(cuid())
+  billId      String?
+  siteId      String
+  vendorName  String
+  phone       String?
+  email       String?
+  channel     String
+  message     String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([billId])
+}
+
+/// Number sequence per entity (quotations are numbered by the issuing entity, not by district).
+model EntitySequence {
+  id            String   @id @default(cuid())
+  entityId      String
+  docType       String
+  periodKey     String
+  nextValue     Int      @default(1)
+  highestIssued Int      @default(0)
+  updatedAt     DateTime @updatedAt
+
+  @@unique([entityId, docType, periodKey])
 }

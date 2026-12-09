@@ -256,7 +256,9 @@ export class PipelineService {
         billNo: h.billNo,
         billDate: billDate && !isNaN(+billDate) ? billDate : null,
         grandTotal: grandTotal != null ? new Prisma.Decimal(grandTotal) : null,
-        duplicateOfId: dup?.id,
+        duplicateOfId: file.kind === 'QUOTATION' ? null : dup?.id,
+        orderType: file.orderType ?? null,
+        forBillId: file.forBillId ?? null,
         createdById: file.uploadedById,
       },
     });

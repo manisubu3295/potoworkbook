@@ -60,7 +60,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     { href: '/settings', label: t('settings'), icon: Settings, show: true },
   ].filter((n) => n.show);
 
-  const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+  const isActive = (href: string) => (href === '/' ? pathname === '/' || /^\/(sites|purchases|quotations)\//.test(pathname) : pathname.startsWith(href));
 
   const signOut = async () => {
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);

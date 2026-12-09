@@ -71,6 +71,22 @@ Privacy: Google Vision has no India-region endpoint. Page images are sent to Goo
 
 **Learning loop:** when a staff member saves a checked bill, the fields they changed are stored per vendor and passed as hints the next time that vendor's bill is read.
 
+## How the app is used
+
+1. **Choose the financial year** (April to March). Super Admin sets which years are offered: Settings › Financial years.
+2. **Choose the site.** The first time a site is opened, someone fills in its billing name and address, the site (delivery) address and, optionally, an address for sending bills. These are copied onto every new PO, WO and quotation for the site, and can be changed later. Orders already made keep the addresses printed on them.
+3. **Purchase Orders or Work Orders**, then **Upload bill**. The bill is read and checked as before.
+4. **Quotation step**, needed before the order. Any one of:
+   - a real quotation received from a vendor, uploaded and read like a bill;
+   - a quotation issued by **another of the client's own organisations**, on that organisation's letterhead and GSTIN (from Settings › Masters), dated the day it is made. Rates can be the bill rate, the bill rate plus a margin, or its own rates, and every line and term can be edited until it is issued;
+   - **No quotation obtained**, with a reason.
+
+   "Request one" sends the item list to a vendor by WhatsApp or email. A comparison statement PDF appears once two or more real quotations are attached. Uploaded quotations whose rates are all the same percentage above or below the bill are flagged for a closer look.
+5. **Create the PO / WO.** Every field can be edited, with live totals and auto-save. The order date is set by the system; the bill date comes from the bill. If the bill is older, the order and its PDF say "Ratified after purchase".
+6. **Send for approval.** An Admin approves, and the number (for example `AVTM/26-27/0001`) is given at that moment. The lines then go into the Workbook. Admins can amend (R1, R2 …, with a reason) or cancel (the number stays used).
+
+The app does not make quotations in a vendor's name, backdate any document, or make several quotations at percentage differences from the bill. These rules are in spec section 9 and are enforced on the server.
+
 ## Choices made where the spec left room
 
 - Prisma for the database; files are stored on local disk in development and S3 in production.
@@ -78,9 +94,15 @@ Privacy: Google Vision has no India-region endpoint. Page images are sent to Goo
 - Extraction jobs run on BullMQ (2 attempts, exponential back-off). `QUEUE_INLINE` is for tests and single-box development.
 - The Workbook is an inward register only: lines from approved bills. It has no stock issues or balances.
 - Integrity rules (spec section 9) are enforced on the server and are not configurable.
+- The client's workflow (year, then site, then PO or WO) is the main navigation. The order list, approvals and bills lists remain for office-wide views.
+- A site's addresses are copied onto each order when it is made, so changing the site later never changes an approved PDF.
+- Quotation numbers come from a separate series per issuing organisation and financial year (`{ENTITY}/QT/{FY}/{SEQ}` by default, editable per organisation).
+- Dates on documents are the calendar day in India (IST), whatever the server's clock zone.
+- PDFs are rendered by headless Chromium (`CHROMIUM_PATH`; the Docker image provides it).
 
 ## Status
 
 - **Phase 0:** done. Scaffold, auth, roles and district scope, masters, the 38 districts, and the numbering engine with its 50-parallel-approvals test.
 - **Phase 1:** done. Upload and scan, the reading pipeline, the review screen, bill-reading settings with the accuracy panel, notifications and the eval harness. See the phase notes in the commit message for what is not yet verified.
-- **Phases 2–5:** pending. Screens from later phases show a "coming in phase N" page.
+- **Phase 2:** done. Year and site entry, first-time site setup, the quotation step (organisation quotation, vendor quotation upload, request, no-quotation reason, comparison PDF), PO / WO editor, approval with numbering, amend and cancel with workbook re-sync, header templates with versioned designer and live preview, PDF, share link and attachments.
+- **Phases 3–5:** pending. Screens from later phases show a "coming in phase N" page. The single purchase-file PDF, the Internal Estimate and the Workbook screen come in Phase 3.

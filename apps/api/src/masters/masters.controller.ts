@@ -17,7 +17,7 @@ const pick = <T extends object>(obj: any, keys: (keyof T)[]): Partial<T> => {
   return out;
 };
 
-const ENTITY_FIELDS = ['name', 'shortCode', 'address', 'gstin', 'logoKey', 'trustLine', 'signatory', 'stateCode', 'poPattern', 'woPattern', 'estPattern', 'separator', 'active'] as const;
+const ENTITY_FIELDS = ['name', 'shortCode', 'address', 'gstin', 'logoKey', 'trustLine', 'signatory', 'stateCode', 'poPattern', 'woPattern', 'estPattern', 'qtPattern', 'separator', 'active'] as const;
 const DISTRICT_FIELDS = ['name', 'nameTa', 'code', 'stateCode', 'active', 'resetPeriod', 'padWidth', 'headerAddress', 'headerPhone', 'headerEmail'] as const;
 const SITE_FIELDS = ['name', 'districtId', 'address', 'contact', 'active'] as const;
 const VENDOR_FIELDS = ['name', 'gstin', 'address', 'stateCode', 'phone', 'email', 'bankName', 'bankAccount', 'bankIfsc', 'active'] as const;
@@ -83,7 +83,7 @@ export class MastersController {
   }
 
   private checkPatterns(d: any) {
-    for (const k of ['poPattern', 'woPattern', 'estPattern']) {
+    for (const k of ['poPattern', 'woPattern', 'estPattern', 'qtPattern']) {
       if (d[k] !== undefined) {
         const errors = validatePattern(d[k]);
         if (errors.length) throw fail.bad(`Number pattern is not valid: ${errors.join('; ')}`, 'Use tokens like {ENTITY}{DISTRICT}/{FY}/{SEQ}.');

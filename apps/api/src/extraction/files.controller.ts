@@ -53,7 +53,7 @@ export class FilesController {
   async upload(
     @CurrentUser() u: AuthUser,
     @UploadedFiles() files: Express.Multer.File[],
-    @Body() body: { entityId: string; districtId: string; siteId: string; note?: string; kind?: BillKind; orderId?: string },
+    @Body() body: { entityId: string; districtId: string; siteId: string; note?: string; kind?: BillKind; orderId?: string; orderType?: 'PO' | 'WO'; forBillId?: string },
   ) {
     if (!files?.length) throw fail.bad('No file received.', 'Choose a PDF, photo or Word file, or take a photo of the bill.');
     if (!body.entityId || !body.siteId) throw fail.bad('Entity and site are required.', 'Pick the entity, district and site the bill belongs to.');
@@ -61,6 +61,15 @@ export class FilesController {
     const site = await this.prisma.site.findUnique({ where: { id: body.siteId } });
     if (!site || site.districtId !== body.districtId) throw fail.bad('The site does not belong to the chosen district.', 'Pick a site from the list for this district.');
     const kind: BillKind = body.kind === 'QUOTATION' ? 'QUOTATION' : 'BILL';
+    const orderType = body.orderType === 'WO' ? 'WO' : body.orderType === 'PO' ? 'PO' : null;
+    // a vendor quotation uploaded inside a purchase is linked to that purchase's bill
+    let forBillId: string | null = null;
+    if (body.forBillId) {
+      const fb = await this.prisma.bill.findUnique({ where: { id: body.forBillId }, select: { id: true, siteId: true, kind: true } });
+      if (!fb || fb.siteId !== body.siteId || fb.kind !== 'BILL') throw fail.bad('The purchase this quotation belongs to was not found at this site.', 'Open the purchase again and upload from its quotation step.');
+      if (kind !== 'QUOTATION') throw fail.bad('Only quotations can be attached to a purchase this way.');
+      forBillId = fb.id;
+    }
 
     const out = [];
     for (const f of files) {
@@ -84,6 +93,8 @@ export class FilesController {
           kind,
           note: body.note?.slice(0, 500) || null,
           orderId: body.orderId || null,
+          orderType,
+          forBillId,
           uploadedById: u.id,
         },
       });
