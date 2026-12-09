@@ -1,4 +1,6 @@
 import { auth, Ctx, makeUser, setupApp } from './helpers';
+import { renderRfqHtml } from '../src/documents/render';
+import { DEFAULT_TEMPLATE_CONFIG } from '../src/templates/default-template';
 
 /**
  * Phase 2: year/site workspace, site setup, the quotation step, PO/WO lifecycle, numbering at approval,
@@ -147,7 +149,37 @@ describe('quotation step before PO/WO', () => {
     const r = await ctx.http().post(`/purchases/${b.id}/requests`).set(auth(staff.token)).send({ vendorName: 'Sri Shop', channel: 'WHATSAPP', phone: '98421 41517' });
     expect(r.body.whatsappUrl).toMatch(/^https:\/\/wa\.me\/919842141517\?text=/);
     expect(r.body.message).toMatch(/Mango Tree/);
-    expect(r.body.message).toMatch(/today's date/);
+    expect(r.body.message).toMatch(/dated the day you issue it/);
+  });
+
+  it('a printable request for quotation lists the items from the PDF with blank rates', async () => {
+    const b = await reviewedBill();
+    const r = await ctx.http().post(`/purchases/${b.id}/requests`).set(auth(staff.token)).send({ vendorName: 'Sri Store', channel: 'PRINT' });
+    expect(r.status).toBe(201);
+    expect(r.body.whatsappUrl).toBeNull();
+    expect(r.body.pdfUrl).toBe(`/purchases/${b.id}/requests/${r.body.id}/pdf`);
+    const pdf = await ctx.http().get(r.body.pdfUrl).set(auth(staff.token)).buffer(true).parse((res: any, cb: any) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (d: Buffer) => chunks.push(d));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(pdf.status).toBe(200);
+    expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF');
+    // the request is about this purchase only
+    const other = await reviewedBill();
+    expect((await ctx.http().get(`/purchases/${other.id}/requests/${r.body.id}/pdf`).set(auth(staff.token))).status).toBe(404);
+    const html = renderRfqHtml({
+      letterhead: { orgName: 'Amrita Vidyalayam' },
+      ref: 'AV/RFQ/26-27/X',
+      createdAt: new Date(),
+      to: { name: 'Sri Store' },
+      siteName: 'Site',
+      lines: [{ description: 'Mango Tree', unit: 'CFT', qty: 12.5 }],
+      template: DEFAULT_TEMPLATE_CONFIG,
+    });
+    expect(html).toMatch(/REQUEST FOR QUOTATION/);
+    expect(html).toMatch(/Mango Tree/);
+    expect(html).not.toMatch(/₹\s*\d/);
   });
 
   it('a vendor quotation upload must belong to a purchase at the same site', async () => {

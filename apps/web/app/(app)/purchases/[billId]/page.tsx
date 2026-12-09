@@ -82,27 +82,27 @@ export default function PurchasePage() {
       )}
       <h1 className="h-page mt-1">Quotation</h1>
       <div className="card mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 p-4 text-sm">
-        <span className="font-semibold">{b.vendorName ?? 'Vendor'}</span>
-        <span className="text-ink-muted">Bill {b.billNo ?? '—'} · {fmt(b.billDate)}</span>
+        <span className="font-semibold">Items list{b.vendorName ? ` · ${b.vendorName}` : ''}</span>
+        <span className="text-ink-muted">{b.billNo ? `No. ${b.billNo} · ` : ''}{fmt(b.billDate)}</span>
         <Money value={b.grandTotal} className="ml-auto font-semibold" />
         <Link href={`/bills/${b.id}`} className="w-full text-xs font-medium text-navy-700 sm:w-auto">
-          View the bill
+          View the items
         </Link>
       </div>
 
       {notChecked && (
         <p className="mt-4 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">
-          This bill is not checked yet. <Link href={`/bills/${b.id}`} className="font-semibold underline">Check it first</Link>.
+          This items list is not checked yet. <Link href={`/bills/${b.id}`} className="font-semibold underline">Check it first</Link>.
         </p>
       )}
 
-      <p className="mt-4 text-sm text-ink-muted">Attach at least one quotation, or say why there is none. Only genuine documents: quotations really received, or one issued by one of your own organisations.</p>
+      <p className="mt-4 text-sm text-ink-muted">The items read from the uploaded PDF are used below. Ask stores for their quotations, upload what they send, or issue one from your own organisation. Or say why there is none.</p>
 
       {/* 1. Vendor quotations actually received */}
       <section className="card mt-4 p-4" aria-labelledby="vq-h">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="vq-h" className="h-section">
-            Quotations received from vendors
+            Quotations from stores
           </h2>
           {editable && (
             <div className="flex flex-wrap gap-2">
@@ -115,7 +115,7 @@ export default function PurchasePage() {
             </div>
           )}
         </div>
-        {!data.vendorQuotations.length && !data.pendingFiles.length && <p className="help mt-2">None attached yet. Upload a quotation the vendor sent, or ask a vendor for one.</p>}
+        {!data.vendorQuotations.length && !data.pendingFiles.length && <p className="help mt-2">None attached yet. Tap “Request one” to send the items to a store, then upload the quotation it sends back.</p>}
         <ul className="mt-3 space-y-2">
           {data.pendingFiles.map((f) => (
             <li key={f.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
@@ -152,8 +152,26 @@ export default function PurchasePage() {
         </ul>
         {data.requests.length > 0 && (
           <p className="help mt-3">
-            Requested from {data.requests.map((r) => `${r.vendorName} (${fmt(r.createdAt)})`).join(', ')}. Upload their reply when it arrives.
+            Requests sent (upload each store’s reply when it arrives):
           </p>
+        )}
+        {data.requests.length > 0 && (
+          <ul className="mt-2 space-y-1.5">
+            {data.requests.map((r) => (
+              <li key={r.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
+                <Send className="h-4 w-4 shrink-0 text-navy-700" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{r.vendorName}</span>
+                  <span className="block text-xs text-ink-muted">
+                    {fmt(r.createdAt)} · {r.channel === 'PRINT' ? 'Printed' : r.channel === 'EMAIL' ? 'Email' : 'WhatsApp'}
+                  </span>
+                </span>
+                <a href={`/api/purchases/${billId}/requests/${r.id}/pdf`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[40px] text-xs">
+                  <FileDown className="h-4 w-4" /> Request PDF
+                </a>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 
@@ -175,7 +193,7 @@ export default function PurchasePage() {
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{data.entityQuotation.issuerName}</span>
               <span className="block text-xs text-ink-muted">
-                {data.entityQuotation.number ?? 'Draft'} · {fmt(data.entityQuotation.docDate)} · {data.entityQuotation.pricing?.basis === 'MARGIN' ? `bill rate + ${data.entityQuotation.pricing.marginPct}%` : data.entityQuotation.pricing?.basis === 'OWN' ? 'own rates' : 'bill rate'}
+                {data.entityQuotation.number ?? 'Draft'} · {fmt(data.entityQuotation.docDate)} · {data.entityQuotation.pricing?.basis === 'MARGIN' ? `list rate + ${data.entityQuotation.pricing.marginPct}%` : data.entityQuotation.pricing?.basis === 'OWN' ? 'own rates' : 'list rate'}
               </span>
             </span>
             <span className="text-right">
@@ -285,9 +303,9 @@ function OwnQuotation({ state, onClose, onDone }: { state: State; onClose: () =>
         <div className="space-y-2">
           {(
             [
-              ['BILL_RATE', 'Same as the bill', 'Items and rates copied from the bill'],
-              ['MARGIN', 'Bill rate plus margin', 'Your organisation adds its margin'],
-              ['OWN', 'Own rates', 'Start from the bill and type your own rates'],
+              ['BILL_RATE', 'Rates from the list', 'Items and rates as read from the uploaded PDF'],
+              ['MARGIN', 'List rate plus margin', 'Your organisation adds its margin'],
+              ['OWN', 'Own rates', 'Items from the list; type your own rates'],
             ] as const
           ).map(([k, l, h]) => (
             <label key={k} className={clsx('flex min-h-[56px] cursor-pointer items-center gap-3 rounded-lg border px-3 py-2', basis === k ? 'border-navy-600 bg-navy-50 ring-1 ring-navy-600' : 'border-line')}>
@@ -312,7 +330,7 @@ function OwnQuotation({ state, onClose, onDone }: { state: State; onClose: () =>
 
 function RequestQuotation({ billId, onClose, onSent }: { billId: string; onClose: () => void; onSent: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState({ vendorName: '', phone: '', email: '', channel: 'WHATSAPP' as 'WHATSAPP' | 'EMAIL' });
+  const [f, setF] = useState({ vendorName: '', phone: '', email: '', channel: 'WHATSAPP' as 'WHATSAPP' | 'EMAIL' | 'PRINT' });
   const [busy, setBusy] = useState(false);
   return (
     <Modal
@@ -326,12 +344,12 @@ function RequestQuotation({ billId, onClose, onSent }: { billId: string; onClose
           </Button>
           <Button
             loading={busy}
-            disabled={!f.vendorName.trim() || (f.channel === 'WHATSAPP' ? !f.phone.trim() : !f.email.trim())}
+            disabled={!f.vendorName.trim() || (f.channel === 'WHATSAPP' ? !f.phone.trim() : f.channel === 'EMAIL' ? !f.email.trim() : false)}
             onClick={async () => {
               setBusy(true);
               try {
-                const r = await api<{ whatsappUrl?: string; mailtoUrl?: string }>(`/purchases/${billId}/requests`, { method: 'POST', json: f });
-                const url = f.channel === 'WHATSAPP' ? r.whatsappUrl : r.mailtoUrl;
+                const r = await api<{ whatsappUrl?: string; mailtoUrl?: string; pdfUrl: string }>(`/purchases/${billId}/requests`, { method: 'POST', json: f });
+                const url = f.channel === 'WHATSAPP' ? r.whatsappUrl : f.channel === 'EMAIL' ? r.mailtoUrl : `/api${r.pdfUrl}`;
                 if (url) window.open(url, '_blank', 'noopener');
                 onSent();
                 onClose();
@@ -342,23 +360,23 @@ function RequestQuotation({ billId, onClose, onSent }: { billId: string; onClose
               }
             }}
           >
-            {f.channel === 'WHATSAPP' ? <MessageCircle className="h-4 w-4" /> : <Mail className="h-4 w-4" />} Open {f.channel === 'WHATSAPP' ? 'WhatsApp' : 'email'}
+            {f.channel === 'WHATSAPP' ? <MessageCircle className="h-4 w-4" /> : f.channel === 'EMAIL' ? <Mail className="h-4 w-4" /> : <FileDown className="h-4 w-4" />} {f.channel === 'WHATSAPP' ? 'Open WhatsApp' : f.channel === 'EMAIL' ? 'Open email' : 'Make request PDF'}
           </Button>
         </>
       }
     >
-      <p className="mb-3 text-sm text-ink-muted">Sends the item list so the vendor can send a genuine quotation, dated by them. Upload it here when it arrives.</p>
-      <Field label="Vendor name">
+      <p className="mb-3 text-sm text-ink-muted">Sends the items read from the uploaded PDF, with blank rates, so the store can send its own quotation on its letterhead. Upload it here when it arrives. A printable request PDF is kept for each store.</p>
+      <Field label="Store name">
         <input className="input" value={f.vendorName} onChange={(e) => setF({ ...f, vendorName: e.target.value })} autoFocus />
       </Field>
-      <div role="radiogroup" aria-label="Send by" className="mt-3 grid grid-cols-2 gap-2">
-        {(['WHATSAPP', 'EMAIL'] as const).map((c) => (
+      <div role="radiogroup" aria-label="Send by" className="mt-3 grid grid-cols-3 gap-2">
+        {(['WHATSAPP', 'EMAIL', 'PRINT'] as const).map((c) => (
           <button key={c} role="radio" aria-checked={f.channel === c} onClick={() => setF({ ...f, channel: c })} className={clsx('min-h-[44px] rounded-lg border text-sm font-medium', f.channel === c ? 'border-navy-600 bg-navy-50 text-navy-800' : 'border-line')}>
-            {c === 'WHATSAPP' ? 'WhatsApp' : 'Email'}
+            {c === 'WHATSAPP' ? 'WhatsApp' : c === 'EMAIL' ? 'Email' : 'Print / PDF'}
           </button>
         ))}
       </div>
-      {f.channel === 'WHATSAPP' ? (
+      {f.channel === 'PRINT' ? null : f.channel === 'WHATSAPP' ? (
         <Field label="Mobile number" className="mt-3" help="10-digit number">
           <input className="input" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
         </Field>

@@ -21,7 +21,7 @@ import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { assertDistrict } from '../common/scope';
 import { contentTotals, dec, DocumentsService } from '../documents/documents.service';
-import { ComparisonRow, renderComparisonHtml } from '../documents/render';
+import { ComparisonRow, renderComparisonHtml, renderRfqHtml } from '../documents/render';
 import { sanitizeQuotationContent } from '../documents/sanitize';
 
 type Tx = Prisma.TransactionClient;
@@ -54,11 +54,10 @@ export class QuotationsController {
     const m = uniformMarkup(ql, bl);
     if (m) {
       const pct = Math.round((m.factor - 1) * 10000) / 100;
-      flags.push(`Every rate is exactly ${pct > 0 ? pct + '% above' : -pct + '% below'} the bill rate (${m.matched} lines). Check that this quotation is genuine.`);
+      flags.push(`Every rate is exactly ${pct > 0 ? pct + '% above' : -pct + '% below'} the items-list rate (${m.matched} lines). Check that this quotation is genuine.`);
     }
     const mm = amountMismatches(ql);
     if (mm.length) flags.push(`Printed amount does not equal qty × rate on ${mm.length} line${mm.length > 1 ? 's' : ''}.`);
-    if (q.billDate && bill.billDate && q.billDate > bill.billDate) flags.push('Dated after the bill.');
     return flags;
   }
 
@@ -298,10 +297,10 @@ export class QuotationsController {
   /** Ask a vendor for a genuine quotation: the message and ready-to-open WhatsApp / email links. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post('purchases/:billId/requests')
-  async request(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Body() body: { vendorName: string; phone?: string; email?: string; channel: 'WHATSAPP' | 'EMAIL' }) {
+  async request(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Body() body: { vendorName: string; phone?: string; email?: string; channel: 'WHATSAPP' | 'EMAIL' | 'PRINT' }) {
     const b = await this.purchaseBill(u, billId);
     if (!body.vendorName?.trim()) throw fail.bad('Vendor name is required.');
-    const channel = body.channel === 'EMAIL' ? 'EMAIL' : 'WHATSAPP';
+    const channel = body.channel === 'EMAIL' ? 'EMAIL' : body.channel === 'PRINT' ? 'PRINT' : 'WHATSAPP';
     const phone = body.phone?.replace(/\D/g, '') || null;
     if (channel === 'WHATSAPP' && (!phone || phone.length < 10)) throw fail.bad('A mobile number is needed for WhatsApp.', 'Type the 10-digit mobile number.');
     if (channel === 'EMAIL' && !/^\S+@\S+\.\S+$/.test(body.email ?? '')) throw fail.bad('A valid email address is needed.');
@@ -311,14 +310,36 @@ export class QuotationsController {
     ]);
     const lines = ((b.data as any)?.lines ?? []) as any[];
     const items = lines.map((l, i) => `${i + 1}. ${l.description}${l.qty != null ? ` — ${l.qty} ${l.unit ?? ''}`.trimEnd() : ''}`).join('\n');
-    const message = `Dear ${body.vendorName.trim()},\n\nPlease send your quotation (rates with GST, on your letterhead, with today's date) for the following items for ${entity.name}, ${site.name}:\n\n${items}\n\nDelivery: ${site.address || site.name}\n\nThank you.`;
+    const message = `Dear ${body.vendorName.trim()},\n\nPlease send your quotation (rates with GST, on your letterhead, dated the day you issue it) for the following items for ${entity.name}, ${site.name}:\n\n${items}\n\nDelivery: ${site.address || site.name}\n\nThank you.`;
     const r = await this.prisma.quotationRequest.create({
       data: { billId, siteId: b.siteId, vendorName: body.vendorName.trim().slice(0, 200), phone, email: body.email?.trim() || null, channel, message, createdById: u.id },
     });
     await this.audit.log(u, 'REQUEST_QUOTATION', 'Bill', billId, null, { vendor: r.vendorName, channel });
-    const wa = phone ? `https://wa.me/${phone.length === 10 ? '91' + phone : phone}?text=${encodeURIComponent(message)}` : null;
-    const mail = body.email ? `mailto:${encodeURIComponent(body.email)}?subject=${encodeURIComponent(`Quotation request — ${site.name}`)}&body=${encodeURIComponent(message)}` : null;
-    return { id: r.id, message, whatsappUrl: wa, mailtoUrl: mail };
+    const wa = phone && channel === 'WHATSAPP' ? `https://wa.me/${phone.length === 10 ? '91' + phone : phone}?text=${encodeURIComponent(message)}` : null;
+    const mail = body.email && channel === 'EMAIL' ? `mailto:${encodeURIComponent(body.email)}?subject=${encodeURIComponent(`Quotation request — ${site.name}`)}&body=${encodeURIComponent(message)}` : null;
+    return { id: r.id, message, whatsappUrl: wa, mailtoUrl: mail, pdfUrl: `/purchases/${billId}/requests/${r.id}/pdf` };
+  }
+
+  /** Printable Request for Quotation to a store: items and quantities read from the uploaded PDF, rates left blank. */
+  @Get('purchases/:billId/requests/:id/pdf')
+  async requestPdf(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Param('id') id: string, @Res() res: Response) {
+    const b = await this.purchaseBill(u, billId);
+    const r = await this.prisma.quotationRequest.findFirst({ where: { id, billId } });
+    if (!r) throw fail.notFound('The request');
+    const [site, entity] = await Promise.all([
+      this.prisma.site.findUniqueOrThrow({ where: { id: b.siteId } }),
+      this.prisma.entity.findUniqueOrThrow({ where: { id: b.entityId } }),
+    ]);
+    const tpl = await this.docs.templateFor(entity.id);
+    const lh = await this.docs.letterhead(entity, tpl.config, null);
+    const lines = (((b.data as any)?.lines ?? []) as any[]).map((l) => ({ description: String(l.description ?? ''), hsn: l.hsn ?? null, unit: l.unit ?? null, qty: l.qty ?? null }));
+    const ref = `${entity.shortCode}/RFQ/${financialYear(r.createdAt).label}/${r.id.slice(-6).toUpperCase()}`;
+    const html = renderRfqHtml({ letterhead: lh, ref, createdAt: r.createdAt, to: { name: r.vendorName, phone: r.phone, email: r.email }, siteName: site.name, deliverTo: site.address ? `${site.name}\n${site.address}` : null, lines, template: tpl.config });
+    const pdf = await this.docs.renderPdf(html, `Request for quotation · ${r.vendorName}`);
+    await this.audit.log(u, 'EXPORT', 'QuotationRequest', id, null, { format: 'rfq-pdf' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="RFQ-${r.vendorName.replace(/[^\w-]+/g, '_')}.pdf"`);
+    res.send(pdf);
   }
 
   /** One-page comparison of quotations actually received (and the issued entity quotation). Never generated amounts. */

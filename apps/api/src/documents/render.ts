@@ -264,3 +264,48 @@ ${o.rows
 <div class="note">Amounts are taken from the quotations received and attached to this purchase file. Dates are as printed on each quotation.</div>
 </body></html>`;
 }
+
+/**
+ * Request for Quotation: issued by the client entity on its own letterhead to a store, with the items and
+ * quantities read from the uploaded items list, and EMPTY rate and amount columns for the store to fill in.
+ * It carries the real date it is made and never any price.
+ */
+export function renderRfqHtml(o: {
+  letterhead: Letterhead;
+  ref: string;
+  createdAt: Date;
+  to: { name: string; phone?: string | null; email?: string | null };
+  siteName: string;
+  deliverTo?: string | null;
+  lines: { description: string; hsn?: string | null; unit?: string | null; qty?: number | null }[];
+  template: TemplateConfig;
+}): string {
+  const th = o.template.theme;
+  const lh = o.letterhead;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${fonts()}
+@page { size: A4; margin: 14mm 12mm 18mm 12mm; }
+body { font-family: 'Noto Sans','Noto Sans Tamil',sans-serif; font-size: 10pt; color: #1c2533; }
+.hd { display: flex; gap: 12px; align-items: center; border-bottom: 2.5px solid ${th.primary}; padding-bottom: 6px; margin-bottom: 10px; }
+.hd img { max-height: 56px; } h1 { font-size: 16pt; color: ${th.primary}; margin: 0; } .sub { color: ${th.muted}; font-size: 9pt; }
+.title { text-align: center; font-weight: 700; font-size: 13pt; color: ${th.primary}; letter-spacing: 1px; margin: 8px 0 10px; }
+.two { display: flex; gap: 12px; } .two > div { flex: 1; border: 1px solid #dfe5ee; border-radius: 4px; padding: 6px 8px; }
+.lbl { color: ${th.muted}; font-size: 8.6pt; }
+table.items { width: 100%; border-collapse: collapse; margin-top: 10px; } .items th { background: ${th.primary}; color: #fff; text-align: left; padding: 5px; font-size: 9pt; }
+.items td { border: 1px solid #dfe5ee; padding: 6px 5px; vertical-align: top; } .r { text-align: right; white-space: nowrap; } .blank { width: 16%; }
+.note { margin-top: 12px; font-size: 9pt; } .sign { margin-top: 36px; text-align: right; }
+</style></head><body>
+<div class="hd">${lh.logoDataUrl ? `<img src="${lh.logoDataUrl}" alt="">` : ''}<div><h1>${esc(lh.orgName)}</h1>${lh.trustLine ? `<div class="sub">${esc(lh.trustLine)}</div>` : ''}${lh.address ? `<div class="sub">${nl(lh.address)}</div>` : ''}${lh.phones || lh.email ? `<div class="sub">${esc([lh.phones, lh.email].filter(Boolean).join(' · '))}</div>` : ''}${lh.gstin ? `<div class="sub">GSTIN ${esc(lh.gstin)}</div>` : ''}</div></div>
+<div class="title">REQUEST FOR QUOTATION</div>
+<div class="two">
+<div><div class="lbl">To</div><b>${esc(o.to.name)}</b>${o.to.phone ? `<div>${esc(o.to.phone)}</div>` : ''}${o.to.email ? `<div>${esc(o.to.email)}</div>` : ''}</div>
+<div><div class="lbl">Ref.</div>${esc(o.ref)}<div class="lbl" style="margin-top:4px">Date</div>${esc(displayDate(o.createdAt))}<div class="lbl" style="margin-top:4px">Site</div>${esc(o.siteName)}</div>
+</div>
+<p>Please send your quotation for the items below, on your own letterhead, with your rates, GST and the date you issue it.</p>
+<table class="items"><thead><tr><th>#</th><th>Description</th><th>HSN</th><th>Unit</th><th class="r">Qty</th><th class="r blank">Rate (₹)</th><th class="r blank">Amount (₹)</th></tr></thead><tbody>
+${o.lines.map((l, i) => `<tr><td>${i + 1}</td><td>${nl(l.description)}</td><td>${esc(l.hsn ?? '')}</td><td>${esc(l.unit ?? '')}</td><td class="r">${qty(l.qty)}</td><td></td><td></td></tr>`).join('')}
+<tr><td colspan="5" class="r"><b>GST</b></td><td></td><td></td></tr><tr><td colspan="5" class="r"><b>Total</b></td><td></td><td></td></tr>
+</tbody></table>
+${o.deliverTo ? `<div class="note"><span class="lbl">Delivery to:</span> ${nl(o.deliverTo)}</div>` : ''}
+<div class="sign">For ${esc(lh.orgName)}<br><br><br>Authorised signatory</div>
+</body></html>`;
+}
