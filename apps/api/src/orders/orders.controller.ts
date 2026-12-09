@@ -125,6 +125,10 @@ export class OrdersController {
       o.approvedById ? this.prisma.user.findUnique({ where: { id: o.approvedById }, select: { name: true } }) : null,
     ]);
     const templates = await this.prisma.headerTemplate.findMany({ where: { entityId: o.entityId, active: true }, select: { id: true, name: true, isDefault: true } });
+    const [estimate, workbookRows] = await Promise.all([
+      this.prisma.estimate.findUnique({ where: { orderId: id }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true } }),
+      this.prisma.workbookEntry.count({ where: { orderId: id } }),
+    ]);
     const tv = o.templateVersionId ? await this.prisma.templateVersion.findUnique({ where: { id: o.templateVersionId }, select: { templateId: true, version: true } }) : null;
     // the approver's note when a draft was sent back (until it is sent again)
     const lastTurn = o.status === 'DRAFT' ? await this.prisma.auditLog.findFirst({ where: { entityType: 'Order', entityId: id, action: { in: ['RETURN', 'SUBMIT'] } }, orderBy: { at: 'desc' } }) : null;
@@ -142,6 +146,8 @@ export class OrdersController {
       quotations,
       templates,
       template: tv,
+      estimate,
+      workbookRows,
       createdByName: createdBy?.name,
       approvedByName: approvedBy?.name,
       totals: contentTotals(o.content as any),

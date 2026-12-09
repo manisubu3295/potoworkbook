@@ -192,8 +192,8 @@ export class DocumentsService {
     return { pdf: await this.pdf.render(h.html, { footerLeft: h.footer, paper: h.paper }), fileName: h.fileName };
   }
 
-  async renderPdf(html: string, footerLeft: string) {
-    return this.pdf.render(html, { footerLeft });
+  async renderPdf(html: string, footerLeft: string, extra: { band?: string; landscape?: boolean; paper?: string } = {}) {
+    return this.pdf.render(html, { footerLeft, ...extra });
   }
 
   /** Ratified mark: the bill is dated before the order was created (calendar days, India time). */

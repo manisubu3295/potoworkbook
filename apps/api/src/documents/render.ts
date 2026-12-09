@@ -10,19 +10,19 @@ import { TemplateConfig } from '../templates/default-template';
  * so Tamil renders the same on every server.
  */
 
-const esc = (v: unknown) =>
+export const esc = (v: unknown) =>
   String(v ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-const nl = (v: unknown) => esc(v).replace(/\n/g, '<br>');
+export const nl = (v: unknown) => esc(v).replace(/\n/g, '<br>');
 export const money = (n: number | null | undefined) =>
   n == null || isNaN(n) ? '' : n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qty = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('en-IN', { maximumFractionDigits: 3 }));
 
 let fontCss: string | null = null;
-function fonts(): string {
+export function fonts(): string {
   if (fontCss) return fontCss;
   const base = path.dirname(require.resolve('@fontsource/noto-sans/package.json'));
   const ta = path.dirname(require.resolve('@fontsource/noto-sans-tamil/package.json'));
@@ -49,7 +49,7 @@ export interface Letterhead {
 }
 
 export interface RenderDoc {
-  kind: 'PO' | 'WO' | 'QUOTATION';
+  kind: 'PO' | 'WO' | 'QUOTATION' | 'ESTIMATE';
   title: string;
   status: string;
   number: string | null;
@@ -184,7 +184,7 @@ ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" 
   </div>
   <div class="box">
     <table class="refs">
-      <tr><td>${d.kind === 'QUOTATION' ? 'Quotation no.' : d.kind + ' no.'}</td><td><b>${esc(numberText)}</b></td></tr>
+      <tr><td>${d.kind === 'QUOTATION' ? 'Quotation no.' : d.kind === 'ESTIMATE' ? 'Estimate no.' : d.kind + ' no.'}</td><td><b>${esc(numberText)}</b></td></tr>
       <tr><td>Date</td><td>${esc(displayDate(d.docDate))}</td></tr>
       ${d.refs.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${nl(v)}</td></tr>`).join('')}
     </table>

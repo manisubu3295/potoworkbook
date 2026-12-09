@@ -29,7 +29,7 @@ export class PdfService implements OnModuleDestroy {
     return b;
   }
 
-  async render(html: string, opts: { footerLeft?: string; paper?: string } = {}): Promise<Buffer> {
+  async render(html: string, opts: { footerLeft?: string; paper?: string; band?: string; landscape?: boolean } = {}): Promise<Buffer> {
     const browser = await this.getBrowser();
     const ctx = await browser.newContext();
     try {
@@ -41,7 +41,11 @@ export class PdfService implements OnModuleDestroy {
         printBackground: true,
         preferCSSPageSize: true,
         displayHeaderFooter: true,
-        headerTemplate: '<div></div>',
+        landscape: !!opts.landscape,
+        // purchase-file sections carry a band (PO number, district, site, vendor) at the top of every page
+        headerTemplate: opts.band
+          ? `<div style="width:100%;margin:0 12mm;padding:3px 6px;font-size:7.5pt;color:#fff;background:#1e3a6e;font-family:'Noto Sans','Noto Sans Tamil',sans-serif;-webkit-print-color-adjust:exact">${esc(opts.band)}</div>`
+          : '<div></div>',
         footerTemplate: `<div style="font-size:7.5pt;color:#6b7a90;width:100%;padding:0 12mm;display:flex;justify-content:space-between;font-family:sans-serif"><span>${esc(opts.footerLeft ?? '')}</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>`,
       });
       return Buffer.from(pdf);

@@ -1,0 +1,171 @@
+'use client';
+import clsx from 'clsx';
+import { ChevronLeft, Eye, FileDown, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useState } from 'react';
+import useSWR from 'swr';
+import { displayDate } from '@pow/core';
+import type { EntityQuotationContent } from '@pow/core';
+import { fetcher } from '@/lib/api';
+import { saveLabel, useAutosave } from '@/lib/autosave';
+import { useSession } from '@/lib/session';
+import { useToast } from '@/components/toast';
+import { DocEditor, totalsOf } from '@/components/doc/DocEditor';
+import { inr } from '@/components/review/model';
+import { Button, EmptyState, Field, Skeleton } from '@/components/ui';
+
+interface EstimateResponse {
+  id: string;
+  number: string | null;
+  title: string;
+  createdAt: string;
+  content: EntityQuotationContent;
+  editable: boolean;
+  label: string;
+  order: { id: string; type: 'PO' | 'WO'; status: string; number: string | null; revision: number };
+}
+
+export default function EstimatePage() {
+  const { id } = useParams<{ id: string }>();
+  const { data, error } = useSWR<EstimateResponse>(`/estimates/${id}`, fetcher, { revalidateOnFocus: false });
+  if (error) return <EmptyState title="Estimate not found" body={error.message} action={<Link href="/orders" className="btn-secondary">Back to orders</Link>} />;
+  if (!data) return <Skeleton className="h-96" />;
+  return <EstimateEditor key={data.id} e={data} />;
+}
+
+/** Internal Estimate / Rate Statement: own letterhead, true creation date, "Internal, not a vendor quotation". */
+function EstimateEditor({ e }: { e: EstimateResponse }) {
+  const toast = useToast();
+  const { me } = useSession();
+  const [c, setC0] = useState<EntityQuotationContent>(e.content);
+  const [view, setView] = useState<'edit' | 'preview'>(e.editable ? 'edit' : 'preview');
+  const [previewKey, setPreviewKey] = useState(0);
+  const save = useAutosave<EntityQuotationContent>(`estimate:${e.id}`, `/estimates/${e.id}`, (content) => ({ content }), c, e.editable, () => setPreviewKey((k) => k + 1));
+  const setC = (patch: Partial<EntityQuotationContent>) => {
+    save.markDirty();
+    setC0((x) => ({ ...x, ...patch }));
+  };
+  const editable = e.editable;
+  const totals = totalsOf(c as any);
+  const orderNo = e.order.number ? `${e.order.number}${e.order.revision ? `-R${e.order.revision}` : ''}` : `the ${e.order.type} draft`;
+
+  return (
+    <div className="mx-auto max-w-4xl pb-32">
+      <Link href={`/orders/${e.order.id}`} className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
+        <ChevronLeft className="h-4 w-4" /> Back to {orderNo}
+      </Link>
+      <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-ink-muted">{c.title === 'RATE STATEMENT' ? 'Rate statement' : 'Internal estimate'}</p>
+          <h1 className="h-page truncate tabular-nums">{e.number}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+            <span className="chip bg-navy-50 text-navy-700">{e.label.toLowerCase().replace(/^./, (x) => x.toUpperCase())}</span>
+            {editable && <span className={clsx(save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <div role="tablist" aria-label="View" className="flex rounded-lg bg-navy-50/70 p-1 text-sm">
+            {(['edit', 'preview'] as const).map((v) => (
+              <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={clsx('flex min-h-[36px] items-center gap-1.5 rounded-md px-3', view === v ? 'bg-white font-semibold text-navy-800 shadow-card' : 'text-ink-muted')}>
+                {v === 'edit' ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {v === 'edit' ? (editable ? 'Edit' : 'Details') : 'Preview'}
+              </button>
+            ))}
+          </div>
+          <a href={`/api/estimates/${e.id}/pdf`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]">
+            <FileDown className="h-4 w-4" /> PDF
+          </a>
+        </div>
+      </div>
+      {save.error && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger">{save.error}</p>}
+
+      {view === 'preview' ? (
+        <div className="card mt-4 overflow-hidden">
+          <iframe key={previewKey} title="Estimate preview" src={`/api/estimates/${e.id}/preview`} className="h-[75vh] w-full bg-white" />
+        </div>
+      ) : (
+        <div className="mt-4 space-y-5">
+          <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Estimate">
+            <Field label="Title">
+              <select className="input" value={c.title} disabled={!editable} onChange={(ev) => setC({ title: ev.target.value })}>
+                <option value="INTERNAL ESTIMATE">Internal Estimate</option>
+                <option value="RATE STATEMENT">Rate Statement</option>
+              </select>
+            </Field>
+            <Field label="Date" help="The day the estimate was made. It cannot be changed.">
+              <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
+                <Lock className="h-4 w-4" /> {displayDate(e.createdAt)}
+              </div>
+            </Field>
+            <Field label="For" help="Usually the site">
+              <input className="input" value={c.to?.name ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, name: ev.target.value } })} />
+            </Field>
+            <Field label="Site name on the document">
+              <input className="input" value={c.siteName ?? ''} readOnly={!editable} onChange={(ev) => setC({ siteName: ev.target.value || null })} />
+            </Field>
+            <Field label="Subject" className="sm:col-span-2">
+              <input className="input" value={c.subject ?? ''} readOnly={!editable} onChange={(ev) => setC({ subject: ev.target.value || null })} />
+            </Field>
+          </section>
+
+          <DocEditor value={c as any} editable={editable} userName={me?.name} onChange={(fn) => (save.markDirty(), setC0((x) => fn(x as any) as any))} onRemoved={(msg, undo) => toast.ok(msg, { undo })} />
+
+          <section className="card space-y-3 p-4" aria-labelledby="eterms-h">
+            <div className="flex items-center justify-between">
+              <h2 id="eterms-h" className="h-section">
+                Notes and terms
+              </h2>
+              {editable && (
+                <Button variant="ghost" className="min-h-[40px]" onClick={() => setC({ terms: [...(c.terms ?? []), ''] })}>
+                  <Plus className="h-4 w-4" /> Add term
+                </Button>
+              )}
+            </div>
+            <ol className="space-y-2">
+              {(c.terms ?? []).map((t, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <span className="mt-3 w-5 text-xs text-ink-faint">{i + 1}.</span>
+                  <textarea aria-label={`Term ${i + 1}`} className="input min-h-[44px] flex-1" rows={1} value={t} readOnly={!editable} onChange={(ev) => setC({ terms: (c.terms ?? []).map((x, j) => (j === i ? ev.target.value : x)) })} />
+                  {editable && (
+                    <button aria-label={`Delete term ${i + 1}`} className="mt-1 rounded-lg p-2.5 text-ink-muted hover:text-danger" onClick={() => setC({ terms: (c.terms ?? []).filter((_, j) => j !== i) })}>
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ol>
+            <Field label="Notes">
+              <textarea className="input min-h-[64px]" value={c.notes ?? ''} readOnly={!editable} onChange={(ev) => setC({ notes: ev.target.value || null })} />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Signatory label">
+                <input className="input" value={c.signatory?.label ?? ''} readOnly={!editable} onChange={(ev) => setC({ signatory: { ...c.signatory, label: ev.target.value } })} />
+              </Field>
+              <Field label="Signatory name">
+                <input className="input" value={c.signatory?.name ?? ''} readOnly={!editable} onChange={(ev) => setC({ signatory: { ...c.signatory, label: c.signatory?.label ?? '', name: ev.target.value || null } })} />
+              </Field>
+              <Field label="Designation">
+                <input className="input" value={c.signatory?.designation ?? ''} readOnly={!editable} onChange={(ev) => setC({ signatory: { ...c.signatory, label: c.signatory?.label ?? '', designation: ev.target.value || null } })} />
+              </Field>
+            </div>
+          </section>
+        </div>
+      )}
+
+      <div className="fixed inset-x-0 bottom-[64px] z-20 border-t border-line bg-white/95 px-4 py-3 backdrop-blur md:bottom-0 md:left-60">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2">
+          <div className="mr-auto">
+            <p className="text-xs text-ink-muted">
+              Taxable {inr(totals.taxable)} · GST {inr(totals.totalTax)}
+            </p>
+            <p className="text-lg font-semibold tabular-nums">{inr(totals.grandTotal)}</p>
+          </div>
+          <Link href={`/orders/${e.order.id}`} className="btn-primary">
+            Back to the order
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
