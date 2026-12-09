@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  font-size: 16px;
+}
+
+body {
+  @apply bg-white text-ink antialiased;
+}
+
+@layer components {
+  .h-page { @apply text-[1.375rem] font-semibold tracking-tight text-ink sm:text-2xl; }
+  .h-section { @apply text-base font-semibold text-ink; }
+  .label { @apply mb-1 block text-sm font-medium text-ink-soft; }
+  .help { @apply mt-1 text-xs text-ink-muted; }
+  .input {
+    @apply block min-h-[44px] w-full rounded-lg border border-line bg-white px-3 py-2 text-[15px] text-ink outline-none transition
+      placeholder:text-ink-faint focus:border-navy-500 focus:ring-2 focus:ring-navy-100 disabled:bg-navy-50/50 disabled:text-ink-muted;
+  }
+  .input-attention { @apply border-attention-ring bg-attention-bg/60 ring-1 ring-attention-ring/60; }
+  .card { @apply rounded-xl border border-line bg-white shadow-card; }
+  .btn {
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 text-[15px] font-medium transition
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-300 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary { @apply btn bg-navy-800 text-white hover:bg-navy-900 active:bg-navy-950; }
+  .btn-secondary { @apply btn border border-line bg-white text-ink hover:bg-navy-50; }
+  .btn-ghost { @apply btn text-navy-700 hover:bg-navy-50; }
+  .btn-danger { @apply btn border border-danger/30 bg-white text-danger hover:bg-danger-bg; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium; }
+  .skeleton {
+    @apply rounded-md bg-[linear-gradient(90deg,#eef1f5_0px,#f7f9fb_80px,#eef1f5_160px)] bg-[length:800px_100%] animate-shimmer;
+  }
+  .table-base { @apply w-full border-collapse text-sm; }
+  .table-base th { @apply border-b border-line bg-navy-50/60 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted; }
+  .table-base td { @apply border-b border-line px-3 py-2 align-top; }
+}
+
+/* Number inputs: no spinners, right aligned for money */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type='number'] { -moz-appearance: textfield; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom); }

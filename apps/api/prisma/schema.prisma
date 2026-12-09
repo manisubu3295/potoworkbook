@@ -1,0 +1,541 @@
+// PO / WO management — database schema.
+// Money is stored as Decimal(14,2); calculation payloads as JSONB.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  STAFF
+  VIEWER
+}
+
+enum ResetPeriod {
+  NEVER
+  YEARLY
+  MONTHLY
+}
+
+enum DocType {
+  PO
+  WO
+  EST
+}
+
+enum FileStatus {
+  UPLOADED
+  EXTRACTING
+  DONE
+  FAILED
+}
+
+enum BillStatus {
+  UPLOADED
+  EXTRACTING
+  NEEDS_REVIEW
+  REVIEWED
+  PO_CREATED
+  FAILED
+}
+
+enum BillKind {
+  BILL
+  QUOTATION
+}
+
+enum ExtractionPath {
+  RULES
+  OCR
+  AI
+  MANUAL
+}
+
+enum OrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  CANCELLED
+}
+
+enum ExportStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  name          String
+  passwordHash  String
+  role          Role           @default(STAFF)
+  active        Boolean        @default(true)
+  failedLogins  Int            @default(0)
+  lockedUntil   DateTime?
+  totpSecret    String?
+  totpEnabled   Boolean        @default(false)
+  language      String         @default("en")
+  /// remembered defaults: last district, site, vendor, template, unit
+  prefs         Json           @default("{}")
+  tourDone      Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  districts     UserDistrict[]
+  notifications Notification[]
+}
+
+model UserDistrict {
+  userId     String
+  districtId String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  district   District @relation(fields: [districtId], references: [id], onDelete: Cascade)
+
+  @@id([userId, districtId])
+}
+
+model Entity {
+  id         String     @id @default(cuid())
+  name       String
+  shortCode  String     @unique
+  address    String?
+  gstin      String?
+  logoKey    String?
+  trustLine  String?
+  signatory  String?
+  stateCode  String     @default("33")
+  poPattern  String     @default("{ENTITY}{DISTRICT}/{FY}/{SEQ}")
+  woPattern  String     @default("{ENTITY}{DISTRICT}/WO/{FY}/{SEQ}")
+  estPattern String     @default("{ENTITY}{DISTRICT}/EST/{FY}/{SEQ}")
+  separator  String     @default("/")
+  active     Boolean    @default(true)
+  createdAt  DateTime   @default(now())
+  districts  District[]
+  templates  HeaderTemplate[]
+}
+
+model State {
+  code      String     @id // GST state code, e.g. "33"
+  name      String
+  districts District[]
+}
+
+model District {
+  id            String           @id @default(cuid())
+  entityId      String
+  name          String
+  nameTa        String?
+  code          String
+  stateCode     String           @default("33")
+  active        Boolean          @default(true)
+  resetPeriod   ResetPeriod      @default(YEARLY)
+  padWidth      Int              @default(4)
+  headerAddress String?
+  headerPhone   String?
+  headerEmail   String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  entity        Entity           @relation(fields: [entityId], references: [id])
+  state         State            @relation(fields: [stateCode], references: [code])
+  sites         Site[]
+  users         UserDistrict[]
+  sequences     NumberSequence[]
+
+  @@unique([entityId, code])
+}
+
+/// One row per (entity, district, docType, period). Locked with SELECT ... FOR UPDATE on allocation.
+model NumberSequence {
+  id            String   @id @default(cuid())
+  entityId      String
+  districtId    String
+  docType       DocType
+  periodKey     String
+  nextValue     Int      @default(1)
+  highestIssued Int      @default(0)
+  updatedAt     DateTime @updatedAt
+  district      District @relation(fields: [districtId], references: [id])
+
+  @@unique([entityId, districtId, docType, periodKey])
+}
+
+/// Every number ever issued. Unique constraint guarantees no reuse.
+model IssuedNumber {
+  id         String   @id @default(cuid())
+  entityId   String
+  districtId String
+  docType    DocType
+  periodKey  String
+  seq        Int
+  number     String
+  orderId    String?
+  estimateId String?
+  issuedAt   DateTime @default(now())
+  issuedById String?
+
+  @@unique([entityId, docType, number])
+  @@unique([entityId, districtId, docType, periodKey, seq])
+}
+
+model Site {
+  id         String   @id @default(cuid())
+  districtId String
+  name       String
+  address    String?
+  contact    String?
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  district   District @relation(fields: [districtId], references: [id])
+
+  @@unique([districtId, name])
+}
+
+model Vendor {
+  id          String   @id @default(cuid())
+  name        String
+  gstin       String?  @unique
+  address     String?
+  stateCode   String?
+  phone       String?
+  email       String?
+  bankName    String?
+  bankAccount String?
+  bankIfsc    String?
+  /// learned hints: { aliases: [], fieldFixes: {...}, defaultUnit, ... }
+  hints       Json     @default("{}")
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Item {
+  id          String   @id @default(cuid())
+  description String
+  hsn         String?
+  unit        String?
+  gstRate     Decimal? @db.Decimal(5, 2)
+  category    String?
+  createdAt   DateTime @default(now())
+}
+
+model Unit {
+  code String  @id
+  name String
+  active Boolean @default(true)
+}
+
+model TaxRate {
+  rate   Decimal @id @db.Decimal(5, 2)
+  active Boolean @default(true)
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// An uploaded original file. Never modified.
+model SourceFile {
+  id           String     @id @default(cuid())
+  originalName String
+  mime         String
+  size         Int
+  sha256       String
+  storageKey   String
+  pageCount    Int?
+  entityId     String
+  districtId   String
+  siteId       String
+  kind         BillKind   @default(BILL)
+  note         String?
+  status       FileStatus @default(UPLOADED)
+  progress     Int        @default(0)
+  error        String?
+  orderId      String?
+  uploadedById String
+  createdAt    DateTime   @default(now())
+  bills        Bill[]
+
+  @@index([sha256])
+}
+
+model Bill {
+  id             String          @id @default(cuid())
+  fileId         String
+  kind           BillKind        @default(BILL)
+  pages          Int[]
+  status         BillStatus      @default(UPLOADED)
+  path           ExtractionPath?
+  /// original extraction (immutable after first write)
+  extraction     Json?
+  /// current reviewed data (ExtractedBill + overrides + supplyType)
+  data           Json?
+  gate           Json?
+  entityId       String
+  districtId     String
+  siteId         String
+  vendorId       String?
+  vendorName     String?
+  vendorGstin    String?
+  billNo         String?
+  billDate       DateTime?       @db.Date
+  grandTotal     Decimal?        @db.Decimal(14, 2)
+  duplicateOfId  String?
+  orderId        String?
+  createdById    String
+  reviewedById   String?
+  reviewedAt     DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  file           SourceFile      @relation(fields: [fileId], references: [id])
+  extractionLogs ExtractionLog[]
+
+  @@index([vendorGstin, billNo])
+  @@index([districtId, status])
+}
+
+model ExtractionLog {
+  id         String         @id @default(cuid())
+  billId     String?
+  fileId     String
+  path       ExtractionPath
+  success    Boolean
+  gateOk     Boolean        @default(false)
+  durationMs Int
+  inputTokens  Int?
+  outputTokens Int?
+  detail     Json?
+  createdAt  DateTime       @default(now())
+  bill       Bill?          @relation(fields: [billId], references: [id])
+}
+
+/// AI results cached by file hash + page set so the same file is never sent twice.
+model ExtractionCache {
+  key       String   @id
+  result    Json
+  createdAt DateTime @default(now())
+}
+
+/// User corrections per vendor (learning loop).
+model VendorCorrection {
+  id        String   @id @default(cuid())
+  vendorKey String // GSTIN or normalised name
+  billId    String
+  field     String
+  extracted String?
+  corrected String?
+  path      ExtractionPath?
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@index([vendorKey])
+}
+
+model HeaderTemplate {
+  id        String            @id @default(cuid())
+  entityId  String
+  name      String
+  active    Boolean           @default(true)
+  isDefault Boolean           @default(false)
+  createdAt DateTime          @default(now())
+  entity    Entity            @relation(fields: [entityId], references: [id])
+  versions  TemplateVersion[]
+}
+
+/// Immutable template version.
+model TemplateVersion {
+  id         String         @id @default(cuid())
+  templateId String
+  version    Int
+  config     Json
+  createdById String?
+  createdAt  DateTime       @default(now())
+  template   HeaderTemplate @relation(fields: [templateId], references: [id])
+
+  @@unique([templateId, version])
+}
+
+model Order {
+  id                 String        @id @default(cuid())
+  seqId              Int           @default(autoincrement()) @unique
+  type               DocType // PO or WO
+  status             OrderStatus   @default(DRAFT)
+  number             String?
+  revision           Int           @default(0)
+  entityId           String
+  districtId         String
+  siteId             String
+  vendorId           String?
+  billId             String?
+  templateVersionId  String?
+  /// real creation date (system); never editable
+  docDate            DateTime      @default(now())
+  billDate           DateTime?     @db.Date
+  ratified           Boolean       @default(false)
+  /// full editable document (header, vendor block, lines, charges, terms, signatory...)
+  content            Json
+  taxable            Decimal       @default(0) @db.Decimal(14, 2)
+  totalTax           Decimal       @default(0) @db.Decimal(14, 2)
+  grandTotal         Decimal       @default(0) @db.Decimal(14, 2)
+  noQuotationReason  String?
+  createdById        String
+  submittedAt        DateTime?
+  approvedById       String?
+  approvedAt         DateTime?
+  cancelledById      String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  revisions          OrderRevision[]
+  attachments        Attachment[]
+  workbook           WorkbookEntry[]
+
+  @@index([districtId, status])
+  @@index([number])
+}
+
+model OrderRevision {
+  id        String   @id @default(cuid())
+  orderId   String
+  revision  Int
+  content   Json
+  grandTotal Decimal @db.Decimal(14, 2)
+  reason    String?
+  byId      String
+  createdAt DateTime @default(now())
+  order     Order    @relation(fields: [orderId], references: [id])
+
+  @@unique([orderId, revision])
+}
+
+model Estimate {
+  id          String   @id @default(cuid())
+  orderId     String   @unique
+  number      String?
+  title       String   @default("Internal Estimate")
+  content     Json
+  grandTotal  Decimal  @default(0) @db.Decimal(14, 2)
+  createdById String
+  /// true creation date; never editable
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Attachment {
+  id         String   @id @default(cuid())
+  orderId    String
+  name       String
+  mime       String
+  size       Int
+  sha256     String
+  storageKey String
+  createdById String
+  createdAt  DateTime @default(now())
+  order      Order    @relation(fields: [orderId], references: [id])
+}
+
+model WorkbookEntry {
+  id           String   @id @default(cuid())
+  orderId      String
+  billId       String?
+  revision     Int      @default(0)
+  isAdjustment Boolean  @default(false)
+  date         DateTime @db.Date
+  entityId     String
+  districtId   String
+  siteId       String
+  vendorId     String?
+  vendorName   String?
+  billNo       String?
+  poNumber     String
+  item         String
+  hsn          String?
+  unit         String?
+  qty          Decimal? @db.Decimal(14, 3)
+  rate         Decimal? @db.Decimal(14, 2)
+  gstRate      Decimal? @db.Decimal(5, 2)
+  taxable      Decimal  @db.Decimal(14, 2)
+  gstAmount    Decimal  @db.Decimal(14, 2)
+  total        Decimal  @db.Decimal(14, 2)
+  category     String?
+  remarks      String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  order        Order    @relation(fields: [orderId], references: [id])
+
+  @@index([districtId, date])
+  @@index([siteId])
+  @@index([vendorId])
+}
+
+/// Append-only. UPDATE/DELETE are blocked by trigger (see migration).
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  at         DateTime @default(now())
+  userId     String?
+  userEmail  String?
+  action     String
+  entityType String
+  entityId   String?
+  ip         String?
+  device     String?
+  oldValue   Json?
+  newValue   Json?
+
+  @@index([entityType, entityId])
+  @@index([at])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  body      String?
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  keys      Json
+  createdAt DateTime @default(now())
+}
+
+model ExportJob {
+  id          String       @id @default(cuid())
+  kind        String // PURCHASE_FILE | BULK_PURCHASE_FILE | REPORT
+  params      Json
+  status      ExportStatus @default(QUEUED)
+  storageKey  String?
+  error       String?
+  createdById String
+  createdAt   DateTime     @default(now())
+  finishedAt  DateTime?
+}
+
+model ShareLink {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  orderId   String
+  storageKey String
+  expiresAt DateTime
+  createdById String
+  createdAt DateTime @default(now())
+}

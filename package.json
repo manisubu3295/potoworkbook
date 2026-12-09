@@ -1,0 +1,21 @@
+{
+  "name": "po-workbook",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["packages/core", "apps/api", "apps/web"],
+  "scripts": {
+    "build:core": "npm run build -w packages/core",
+    "build": "npm run build -w packages/core && npm run build -w apps/api && npm run build -w apps/web",
+    "test": "npm run build:core && npm test -w packages/core && npm test -w apps/api",
+    "test:core": "npm test -w packages/core",
+    "test:api": "npm test -w apps/api",
+    "test:e2e": "npm run e2e -w apps/web",
+    "eval": "npm run build:core && npm run eval -w apps/api",
+    "dev:api": "npm run start:dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "infra:up": "docker compose up -d postgres redis minio extractor",
+    "db:migrate": "npm run prisma:migrate -w apps/api",
+    "db:seed": "npm run seed -w apps/api"
+  },
+  "engines": { "node": ">=20" }
+}

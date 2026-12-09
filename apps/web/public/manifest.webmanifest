@@ -1,0 +1,17 @@
+{
+  "name": "PO Workbook",
+  "short_name": "PO Workbook",
+  "description": "Vendor bills to purchase orders, work orders and item register",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#14264a",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [{ "name": "Scan bill", "url": "/scan", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }]
+}

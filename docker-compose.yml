@@ -1,0 +1,97 @@
+# Local development stack. `docker compose up -d` starts everything.
+# For staging/production see infra/docker-compose.prod.yml.
+name: pow
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pow
+      POSTGRES_PASSWORD: pow
+      POSTGRES_DB: pow
+    ports: ["5544:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pow"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6391:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  # S3-compatible storage. Optional locally: STORAGE_DRIVER=local stores files on disk instead.
+  # The official minio/minio image is no longer published on Docker Hub; set MINIO_IMAGE to an
+  # image you trust (for example a self-built MinIO image) and run with `--profile s3`.
+  minio:
+    image: ${MINIO_IMAGE:-minio/minio:latest}
+    profiles: ["s3"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: powminio
+      MINIO_ROOT_PASSWORD: powminio-secret
+    ports: ["9100:9000", "9101:9001"]
+    volumes: [miniodata:/data]
+
+  extractor:
+    build: ./services/extractor
+    ports: ["8090:8090"]
+    environment:
+      EXTRACTOR_TOKEN: dev-extractor-token
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8090/health')"]
+      interval: 10s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    profiles: ["app"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://pow:pow@postgres:5432/pow
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      EXTRACTOR_URL: http://extractor:8090
+      LOCAL_STORAGE_DIR: /data/files
+    volumes: [filedata:/data/files]
+    ports: ["4000:4000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    profiles: ["app"]
+    command: ["node", "apps/api/dist/worker.js"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://pow:pow@postgres:5432/pow
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      EXTRACTOR_URL: http://extractor:8090
+      LOCAL_STORAGE_DIR: /data/files
+    volumes: [filedata:/data/files]
+    depends_on: [api, extractor]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:4000
+    profiles: ["app"]
+    ports: ["3000:3000"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
+  miniodata:
+  filedata:
