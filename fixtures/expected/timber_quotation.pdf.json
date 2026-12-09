@@ -1,0 +1,51 @@
+{
+  "file": "timber_quotation.pdf",
+  "synthetic": true,
+  "layout": "Timber quotation with lump-sum lines",
+  "kind": "typed",
+  "docKind": "QUOTATION",
+  "bills": [
+    {
+      "header": {
+        "vendorName": "Kanyakumari Timber Depot",
+        "vendorGstin": "33AFKPT7788L1ZF",
+        "billNo": "Q-77",
+        "billDate": "2026-04-15",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "Country Teak Wood 5x4 sizes",
+          "hsn": "4407",
+          "unit": "CFT",
+          "qty": 12.5,
+          "rate": 2450.0,
+          "amount": 30625.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Sawing and planing (lump sum)",
+          "amount": 2000.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Transportation to site (lump sum)",
+          "amount": 1500.0,
+          "gstRate": 18
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 40268.0,
+        "cgst": 3071.25,
+        "sgst": 3071.25,
+        "igst": 0.0,
+        "roundOff": 0.5
+      },
+      "confidence": {},
+      "pages": [
+        1
+      ]
+    }
+  ]
+}

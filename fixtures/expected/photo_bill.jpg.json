@@ -1,0 +1,59 @@
+{
+  "file": "photo_bill.jpg",
+  "synthetic": true,
+  "layout": "Phone photo, slight rotation, uneven light",
+  "kind": "photo",
+  "docKind": "BILL",
+  "bills": [
+    {
+      "header": {
+        "vendorName": "Nagercoil Steel Centre",
+        "vendorGstin": "33CDEPN5566Q1ZV",
+        "billNo": "NSC 2207",
+        "billDate": "2026-04-30",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "TMT Bar 12mm",
+          "hsn": "7214",
+          "unit": "KG",
+          "qty": 450.0,
+          "rate": 68.0,
+          "amount": 30600.0,
+          "gstRate": 18
+        },
+        {
+          "description": "TMT Bar 8mm",
+          "hsn": "7214",
+          "unit": "KG",
+          "qty": 220.0,
+          "rate": 70.0,
+          "amount": 15400.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Binding Wire",
+          "hsn": "7217",
+          "unit": "KG",
+          "qty": 25.0,
+          "rate": 92.0,
+          "amount": 2300.0,
+          "gstRate": 18
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 56994.0,
+        "cgst": 4347.0,
+        "sgst": 4347.0,
+        "igst": 0.0,
+        "roundOff": 0.0
+      },
+      "confidence": {},
+      "pages": [
+        1
+      ]
+    }
+  ]
+}

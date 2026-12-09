@@ -1,0 +1,390 @@
+'use client';
+import clsx from 'clsx';
+import { Camera, CheckCircle2, FileText, FileUp, ImageIcon, Loader2, Trash2, WifiOff } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useSWR from 'swr';
+import { api, ApiError, fetcher, upload } from '@/lib/api';
+import { queuedUploads, queueUpload, removeQueuedUpload } from '@/lib/offline';
+import { useT } from '@/lib/i18n';
+import { useSession } from '@/lib/session';
+import { useToast } from '@/components/toast';
+import { Button, EmptyState, Field, PageHeader, SearchSelect, Stepper } from '@/components/ui';
+
+interface Site {
+  id: string;
+  name: string;
+  districtId: string;
+}
+interface Entity {
+  id: string;
+  name: string;
+  shortCode: string;
+}
+interface FileStatus {
+  id: string;
+  originalName: string;
+  status: 'UPLOADED' | 'EXTRACTING' | 'DONE' | 'FAILED';
+  progress: number;
+  error: string | null;
+  bills: { id: string; status: string; vendorName: string | null; billNo: string | null }[];
+}
+
+const ACCEPT = 'application/pdf,image/jpeg,image/png,image/heic,image/heif,image/webp,.heic,.heif,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx';
+const MAX_MB = 25;
+
+function fileIcon(f: File) {
+  if (f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name)) return ImageIcon;
+  return FileText;
+}
+
+/** S3: upload or photograph a bill. Step 1 of 4. */
+export default function ScanPage() {
+  const t = useT();
+  const router = useRouter();
+  const toast = useToast();
+  const { me, can, rememberPrefs } = useSession();
+  const { data: entities } = useSWR<Entity[]>('/entities', fetcher);
+  const prefs = me?.prefs ?? {};
+  const [entityId, setEntityId] = useState<string>('');
+  const [districtId, setDistrictId] = useState<string>('');
+  const [siteId, setSiteId] = useState<string>('');
+  const [kind, setKind] = useState<'BILL' | 'QUOTATION'>('BILL');
+  const [note, setNote] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [pct, setPct] = useState(0);
+  const [uploaded, setUploaded] = useState<string[]>([]);
+  const [queued, setQueued] = useState(0);
+  const camRef = useRef<HTMLInputElement>(null);
+  const pickRef = useRef<HTMLInputElement>(null);
+
+  // smart defaults: last entity, district and site
+  useEffect(() => {
+    if (!me) return;
+    setDistrictId((d) => d || (me.districts.some((x) => x.id === prefs.districtId) ? prefs.districtId : me.districts.length === 1 ? me.districts[0].id : ''));
+  }, [me, prefs.districtId]);
+  useEffect(() => {
+    if (!entities?.length) return;
+    setEntityId((e) => e || (entities.some((x) => x.id === prefs.entityId) ? prefs.entityId : entities[0].id));
+  }, [entities, prefs.entityId]);
+  const { data: sites, mutate: mutateSites } = useSWR<Site[]>(districtId ? `/sites?districtId=${districtId}` : null, fetcher);
+  useEffect(() => {
+    if (!sites) return;
+    setSiteId((s) => (sites.some((x) => x.id === s) ? s : sites.some((x) => x.id === prefs.siteId) ? prefs.siteId : sites.length === 1 ? sites[0].id : ''));
+  }, [sites, prefs.siteId]);
+
+  const districtOptions = useMemo(
+    () => (me?.districts ?? []).map((d) => ({ value: d.id, label: d.name, hint: d.code })).sort((a, b) => a.label.localeCompare(b.label)),
+    [me],
+  );
+
+  // files picked while offline are sent when the connection returns
+  const flushQueue = useCallback(async () => {
+    const q = await queuedUploads();
+    setQueued(q.length);
+    for (const item of q) {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(item.fields)) form.append(k, v);
+      for (const f of item.files) form.append('files', new File([f.data], f.name, { type: f.type }));
+      try {
+        await upload('/files', form);
+        await removeQueuedUpload(item.id);
+        toast.ok(`Uploaded ${item.files.length} file(s) saved while offline`);
+      } catch {
+        break;
+      }
+    }
+    setQueued((await queuedUploads()).length);
+  }, [toast]);
+  useEffect(() => {
+    flushQueue();
+    window.addEventListener('online', flushQueue);
+    return () => window.removeEventListener('online', flushQueue);
+  }, [flushQueue]);
+
+  const addFiles = (list: FileList | null) => {
+    if (!list) return;
+    const next = [...files];
+    for (const f of Array.from(list)) {
+      if (f.size > MAX_MB * 1024 * 1024) {
+        toast.error({ message: `${f.name} is larger than ${MAX_MB} MB.`, fix: 'Take the photo again at a lower resolution or split the PDF.' });
+        continue;
+      }
+      if (!next.some((x) => x.name === f.name && x.size === f.size)) next.push(f);
+    }
+    setFiles(next);
+  };
+
+  const ready = !!(entityId && districtId && siteId && files.length);
+
+  async function submit() {
+    if (!ready) return;
+    setBusy(true);
+    setPct(0);
+    const fields = { entityId, districtId, siteId, kind, ...(note.trim() ? { note: note.trim() } : {}) };
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    for (const f of files) form.append('files', f);
+    try {
+      const r = await upload<{ files: { id: string; name: string; sameFileUploadedBefore: unknown }[] }>('/files', form, setPct);
+      rememberPrefs({ entityId, districtId, siteId });
+      const dup = r.files.filter((f) => f.sameFileUploadedBefore);
+      if (dup.length) toast.info(`${dup.map((d) => d.name).join(', ')} was uploaded before. You will be warned again before saving.`);
+      setUploaded(r.files.map((f) => f.id));
+      setFiles([]);
+      setNote('');
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        await queueUpload({
+          id: `${Date.now()}`,
+          files: files.map((f) => ({ name: f.name, type: f.type, data: f })),
+          fields,
+          queuedAt: Date.now(),
+        });
+        setQueued((q) => q + 1);
+        setFiles([]);
+        toast.info('No connection. The bill is saved on this phone and will upload automatically.');
+      } else toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (me && !can('upload')) {
+    return <EmptyState title="Viewing only" body="Your account can view bills and orders but not upload. Ask an admin if you need to scan bills." />;
+  }
+
+  if (uploaded.length) return <Reading fileIds={uploaded} onMore={() => setUploaded([])} />;
+
+  return (
+    <div className="mx-auto max-w-2xl">
+      <Stepper step={0} />
+      <PageHeader title={t('scanBill')} subtitle="Photograph the bill or pick the PDF the site sent. One PDF may hold several bills; they are split automatically." />
+
+      {queued > 0 && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm text-attention">
+          <WifiOff className="h-4 w-4" /> {queued} upload(s) waiting for a connection. They will be sent automatically.
+        </div>
+      )}
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => camRef.current?.click()}
+          className="flex min-h-[120px] flex-col items-center justify-center gap-2 rounded-2xl bg-navy-800 px-4 text-white shadow-card transition hover:bg-navy-900 active:scale-[0.99]"
+        >
+          <Camera className="h-8 w-8" aria-hidden />
+          <span className="text-base font-semibold">Take photo</span>
+          <span className="text-xs text-navy-100">Flat, in good light, whole bill in frame</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => pickRef.current?.click()}
+          className="flex min-h-[120px] flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-navy-200 bg-white px-4 text-navy-800 transition hover:border-navy-400 hover:bg-navy-50/50"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            addFiles(e.dataTransfer.files);
+          }}
+        >
+          <FileUp className="h-8 w-8" aria-hidden />
+          <span className="text-base font-semibold">Choose files</span>
+          <span className="text-xs text-ink-muted">PDF, JPG, PNG, HEIC or Word · up to {MAX_MB} MB</span>
+        </button>
+        <input ref={camRef} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(e) => (addFiles(e.target.files), (e.target.value = ''))} />
+        <input ref={pickRef} type="file" accept={ACCEPT} multiple className="hidden" onChange={(e) => (addFiles(e.target.files), (e.target.value = ''))} />
+      </div>
+
+      {files.length > 0 && (
+        <ul className="card mt-4 divide-y divide-line" aria-label="Files to upload">
+          {files.map((f, i) => {
+            const Icon = fileIcon(f);
+            return (
+              <li key={`${f.name}-${i}`} className="flex min-h-[56px] items-center gap-3 px-4 py-2">
+                <Icon className="h-5 w-5 shrink-0 text-navy-700" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{f.name}</p>
+                  <p className="text-xs text-ink-muted">{(f.size / 1024 / 1024).toFixed(1)} MB</p>
+                </div>
+                <button aria-label={`Remove ${f.name}`} className="rounded-lg p-2.5 text-ink-muted hover:bg-danger-bg hover:text-danger" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <div className="card mt-5 space-y-4 p-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          {(entities?.length ?? 0) > 1 && (
+            <Field label={t('entity')}>
+              <SearchSelect ariaLabel="Organisation" value={entityId} onChange={setEntityId} options={(entities ?? []).map((e) => ({ value: e.id, label: e.name, hint: e.shortCode }))} />
+            </Field>
+          )}
+          <Field label={t('district')}>
+            <SearchSelect ariaLabel="District" value={districtId} onChange={(v) => (setDistrictId(v), setSiteId(''))} options={districtOptions} placeholder="Pick district" />
+          </Field>
+          <Field label={t('site')} help={districtId && sites && !sites.length ? 'No sites in this district yet. Type a name to add one.' : undefined}>
+            <SearchSelect
+              ariaLabel="Site"
+              value={siteId}
+              onChange={setSiteId}
+              disabled={!districtId}
+              options={(sites ?? []).map((s) => ({ value: s.id, label: s.name }))}
+              placeholder={districtId ? 'Pick site' : 'Pick district first'}
+              onCreate={
+                can('masters')
+                  ? async (name) => {
+                      try {
+                        const s = await api<Site>('/sites', { method: 'POST', json: { name, districtId } });
+                        await mutateSites();
+                        setSiteId(s.id);
+                        toast.ok(`Site "${name}" added`);
+                      } catch (e) {
+                        toast.error(e);
+                      }
+                    }
+                  : undefined
+              }
+              createLabel={(q) => `Add site "${q}"`}
+            />
+          </Field>
+        </div>
+        <fieldset>
+          <legend className="label">This is a</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ['BILL', 'Vendor bill', 'Bill or invoice for goods or work already supplied'],
+                ['QUOTATION', 'Quotation', 'A real quotation received from a vendor'],
+              ] as const
+            ).map(([k, label, help]) => (
+              <label key={k} className={clsx('flex min-h-[64px] cursor-pointer flex-col justify-center rounded-lg border px-3 py-2', kind === k ? 'border-navy-600 bg-navy-50 ring-1 ring-navy-600' : 'border-line')}>
+                <input type="radio" name="kind" className="sr-only" checked={kind === k} onChange={() => setKind(k)} />
+                <span className="text-sm font-semibold">{label}</span>
+                <span className="text-xs text-ink-muted">{help}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <Field label={t('note')} help="For example: cement for block B, sent by the site engineer.">
+          <input className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+      </div>
+
+      <div className="sticky bottom-[72px] z-10 mt-5 bg-white/90 py-3 backdrop-blur md:bottom-0">
+        {busy && (
+          <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-navy-50" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-full bg-navy-700 transition-all" style={{ width: `${pct}%` }} />
+          </div>
+        )}
+        <Button className="w-full text-base" loading={busy} disabled={!ready} onClick={submit}>
+          {busy ? `Uploading… ${pct}%` : files.length > 1 ? `Upload ${files.length} files and read them` : 'Upload and read bill'}
+        </Button>
+        {!ready && !busy && (
+          <p className="mt-2 text-center text-xs text-ink-muted">
+            {!files.length ? 'Take a photo or choose a file to continue.' : !districtId ? 'Pick the district.' : !siteId ? 'Pick the site.' : ''}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** After upload: show reading progress; open the bill when it is ready. The user may leave; a notification follows. */
+function Reading({ fileIds, onMore }: { fileIds: string[]; onMore: () => void }) {
+  const router = useRouter();
+  const [states, setStates] = useState<Record<string, FileStatus>>({});
+  const [startedAt] = useState(() => Date.now());
+  const [, force] = useState(0);
+  useEffect(() => {
+    const h = setInterval(() => force((n) => n + 1), 5000);
+    return () => clearInterval(h);
+  }, []);
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      const next: Record<string, FileStatus> = {};
+      for (const id of fileIds) next[id] = await api<FileStatus>(`/files/${id}`).catch(() => states[id]);
+      if (stop) return;
+      setStates(next);
+      const all = Object.values(next);
+      if (all.length === fileIds.length && all.every((f) => f && (f.status === 'DONE' || f.status === 'FAILED'))) {
+        const bills = all.flatMap((f) => f.bills);
+        if (bills.length === 1) router.replace(`/bills/${bills[0].id}`);
+        return;
+      }
+      setTimeout(tick, 2000);
+    };
+    tick();
+    return () => {
+      stop = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileIds.join(',')]);
+
+  const all = fileIds.map((id) => states[id]);
+  const done = all.every((f) => f && (f.status === 'DONE' || f.status === 'FAILED'));
+  const bills = all.flatMap((f) => f?.bills ?? []);
+  const slow = !done && Date.now() - startedAt > 60_000 && all.every((f) => !f || f.progress === 0);
+  return (
+    <div className="mx-auto max-w-2xl">
+      <Stepper step={done ? 1 : 0} />
+      <PageHeader title={done ? 'Bills are ready to check' : 'Reading your bill…'} subtitle={done ? 'Open each bill, check the highlighted fields and save.' : 'This takes under a minute for most bills. You can leave this screen; you will get a notification.'} />
+      {slow && (
+        <p className="mb-3 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">
+          Reading has not started yet. The bill is saved; it will be read as soon as the reader is free. You can leave this screen. If this keeps happening, tell your admin (Settings › Bill reading shows the reader status).
+        </p>
+      )}
+      <ul className="card divide-y divide-line">
+        {fileIds.map((id) => {
+          const f = states[id];
+          return (
+            <li key={id} className="px-4 py-3">
+              <div className="flex items-center gap-3">
+                {!f || f.status === 'UPLOADED' || f.status === 'EXTRACTING' ? (
+                  <Loader2 className="h-5 w-5 animate-spin text-navy-700" aria-hidden />
+                ) : f.status === 'FAILED' ? (
+                  <FileText className="h-5 w-5 text-danger" aria-hidden />
+                ) : (
+                  <CheckCircle2 className="h-5 w-5 text-ok" aria-hidden />
+                )}
+                <p className="min-w-0 flex-1 truncate text-sm font-medium">{f?.originalName ?? 'Uploading…'}</p>
+                <span className="text-xs text-ink-muted">{f ? (f.status === 'DONE' ? `${f.bills.length} bill(s)` : f.status === 'FAILED' ? 'Could not read' : `${f.progress}%`) : ''}</span>
+              </div>
+              {f && f.status !== 'DONE' && f.status !== 'FAILED' && (
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-navy-50">
+                  <div className="h-full bg-navy-700 transition-all duration-700" style={{ width: `${Math.max(5, f.progress)}%` }} />
+                </div>
+              )}
+              {f?.status === 'FAILED' && <p className="mt-1 text-xs text-ink-muted">The file could not be read automatically. Open it to enter the bill by hand.</p>}
+            </li>
+          );
+        })}
+      </ul>
+      {done && bills.length > 0 && (
+        <ul className="card mt-4 divide-y divide-line">
+          {bills.map((b) => (
+            <li key={b.id}>
+              <Link href={`/bills/${b.id}`} className="flex min-h-[56px] items-center justify-between px-4 py-2 hover:bg-navy-50/50">
+                <span className="text-sm font-medium">{b.vendorName ?? 'Vendor not read'}{b.billNo ? ` · Bill ${b.billNo}` : ''}</span>
+                <span className="text-sm font-semibold text-navy-700">Check →</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-5 flex gap-2">
+        <Button variant="secondary" onClick={onMore}>
+          Scan another
+        </Button>
+        <Link href="/bills" className="btn-ghost">
+          All bills
+        </Link>
+      </div>
+    </div>
+  );
+}

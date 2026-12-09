@@ -15,3 +15,7 @@ __pycache__/
 *.pyc
 .venv/
 storage-data/
+
+# real client documents stay on this machine (names contain spaces; synthetic fixtures do not)
+fixtures/files/* *
+fixtures/analyzed/* *

@@ -1,0 +1,52 @@
+{
+  "file": "machine_wo.docx",
+  "synthetic": true,
+  "layout": "DOCX work order: machine hire 71.50 days, operator batta, lump-sum transport",
+  "kind": "docx",
+  "docKind": "WORK_ORDER",
+  "bills": [
+    {
+      "header": {
+        "vendorName": "Sakthi Earth Movers",
+        "vendorGstin": "33AJXPS9012R1Z5",
+        "billNo": "AVKK/WO/25-26/0042",
+        "billDate": "2026-03-12"
+      },
+      "lines": [
+        {
+          "description": "JCB 3DX machine hire",
+          "unit": "DAY",
+          "qty": 71.5,
+          "rate": 3500.0,
+          "amount": 250250.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Operator batta",
+          "unit": "DAY",
+          "qty": 71.5,
+          "rate": 300.0,
+          "amount": 21450.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Transport of machine to site (lump sum)",
+          "amount": 5000.0,
+          "gstRate": 18
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 326506.0,
+        "cgst": 24903.0,
+        "sgst": 24903.0,
+        "igst": 0.0,
+        "roundOff": 0.0
+      },
+      "confidence": {},
+      "pages": [
+        1
+      ]
+    }
+  ]
+}

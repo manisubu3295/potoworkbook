@@ -119,9 +119,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="grid h-8 w-8 place-items-center rounded-lg bg-navy-800 text-xs font-bold text-white">PO</div>
         </div>
         <Link href="/search" className="flex min-h-[40px] flex-1 items-center gap-2 rounded-lg border border-line px-3 text-sm text-ink-faint hover:border-navy-200 md:max-w-md">
-          <Search className="h-4 w-4" /> {t('search')} PO no., vendor, bill no., item…
+          <Search className="h-4 w-4 shrink-0" />
+          <span className="truncate">
+            {t('search')}
+            <span className="hidden sm:inline"> PO no., vendor, bill no., item…</span>
+          </span>
         </Link>
-        <div className="flex-1" />
+        <div className="hidden flex-1 md:block" />
         <Link href="/notifications" aria-label="Notifications" className="relative rounded-lg p-2.5 text-ink-soft hover:bg-navy-50">
           <Bell className="h-5 w-5" />
           {!!unread?.count && <span className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-attention-ring ring-2 ring-white" />}

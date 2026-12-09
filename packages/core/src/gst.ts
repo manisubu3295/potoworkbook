@@ -64,6 +64,15 @@ export function normalizeGstin(raw: string | null | undefined): string | null {
   for (const p of letterPos) if (toLetter[chars[p]]) chars[p] = toLetter[chars[p]];
   if (chars[13] === '2') chars[13] = 'Z';
   g = chars.join('');
+  if (gstinChecksumChar(g.slice(0, 14)) === g[14]) return g;
+  // OCR confuses look-alike letters (O/Q/D/0, B/8, S/5...): try one swap that makes the check digit valid
+  const alike: Record<string, string[]> = { O: ['Q', 'D', '0'], Q: ['O', '0'], D: ['O', '0'], '0': ['O', 'Q', 'D'], B: ['8'], '8': ['B'], S: ['5'], '5': ['S'], I: ['1', 'L'], '1': ['I', 'L'], Z: ['2'], '2': ['Z'], G: ['6'], '6': ['G'] };
+  for (let p = 0; p < 15; p++) {
+    for (const alt of alike[g[p]] ?? []) {
+      const tryG = g.slice(0, p) + alt + g.slice(p + 1);
+      if (GSTIN_REGEX.test(tryG) && gstinChecksumChar(tryG.slice(0, 14)) === tryG[14]) return tryG;
+    }
+  }
   return g;
 }
 

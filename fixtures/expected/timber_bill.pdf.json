@@ -1,0 +1,71 @@
+{
+  "file": "timber_bill.pdf",
+  "synthetic": true,
+  "layout": "Timber bill: CFT x rate, sawing, transport, labour, SGST 9 + CGST 9",
+  "kind": "typed",
+  "docKind": "BILL",
+  "bills": [
+    {
+      "header": {
+        "vendorName": "Kanyakumari Timber Depot",
+        "vendorGstin": "33AFKPT7788L1ZF",
+        "billNo": "KTD-318",
+        "billDate": "2026-04-21",
+        "vehicleNo": "TN75 B 4410",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "Country Teak Wood 5x4 sizes",
+          "hsn": "4407",
+          "unit": "CFT",
+          "qty": 12.5,
+          "rate": 2400.0,
+          "amount": 30000.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Venteak Planks 1 inch",
+          "hsn": "4407",
+          "unit": "CFT",
+          "qty": 8.75,
+          "rate": 1650.0,
+          "amount": 14437.5,
+          "gstRate": 18
+        },
+        {
+          "description": "Sawing Charges 90/CFT",
+          "hsn": "998898",
+          "unit": "CFT",
+          "qty": 21.25,
+          "rate": 90.0,
+          "amount": 1912.5,
+          "gstRate": 18
+        }
+      ],
+      "charges": [
+        {
+          "label": "Transportation",
+          "amount": 1500.0,
+          "taxable": true
+        },
+        {
+          "label": "Labour Charges",
+          "amount": 800.0,
+          "taxable": true
+        }
+      ],
+      "printed": {
+        "grandTotal": 57407.0,
+        "cgst": 4378.5,
+        "sgst": 4378.5,
+        "igst": 0.0,
+        "roundOff": 0.0
+      },
+      "confidence": {},
+      "pages": [
+        1
+      ]
+    }
+  ]
+}

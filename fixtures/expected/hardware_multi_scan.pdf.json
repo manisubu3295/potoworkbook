@@ -1,0 +1,484 @@
+{
+  "file": "hardware_multi_scan.pdf",
+  "synthetic": true,
+  "layout": "Scanned copy of hardware_multi.pdf (rotation, noise, blur)",
+  "kind": "scan",
+  "docKind": "BILL",
+  "bills": [
+    {
+      "header": {
+        "vendorName": "Sri Murugan Hardwares",
+        "vendorGstin": "33ABCPM4521K1ZV",
+        "billNo": "SMH/2526/1041",
+        "billDate": "2026-04-02",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "Binding Wire",
+          "hsn": "7217",
+          "unit": "KG",
+          "qty": 4.0,
+          "rate": 92.0,
+          "amount": 368.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Paint Brush 4 inch",
+          "hsn": "9603",
+          "unit": "NOS",
+          "qty": 25.0,
+          "rate": 120.0,
+          "amount": 3000.0,
+          "gstRate": 18
+        },
+        {
+          "description": "PVC Elbow 4 inch",
+          "hsn": "3917",
+          "unit": "NOS",
+          "qty": 25.0,
+          "rate": 85.0,
+          "amount": 2125.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Cement OPC 53 Grade",
+          "hsn": "2523",
+          "unit": "BAG",
+          "qty": 25.0,
+          "rate": 395.0,
+          "amount": 9875.0,
+          "gstRate": 28
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 19122.0,
+        "cgst": 1876.87,
+        "sgst": 1876.87,
+        "igst": 0.0,
+        "roundOff": 0.26
+      },
+      "confidence": {},
+      "pages": [
+        1
+      ]
+    },
+    {
+      "header": {
+        "vendorName": "Sri Murugan Hardwares",
+        "vendorGstin": "33ABCPM4521K1ZV",
+        "billNo": "SMH/2526/1047",
+        "billDate": "2026-04-05",
+        "vehicleNo": "TN74 AK 2231",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "PVC Pipe 4 inch 6kg",
+          "hsn": "3917",
+          "unit": "NOS",
+          "qty": 15.0,
+          "rate": 450.0,
+          "amount": 6750.0,
+          "gstRate": 18
+        },
+        {
+          "description": "PVC Elbow 4 inch",
+          "hsn": "3917",
+          "unit": "NOS",
+          "qty": 5.0,
+          "rate": 85.0,
+          "amount": 425.0,
+          "gstRate": 18
+        },
+        {
+          "description": "River Sand (per bag)",
+          "hsn": "2505",
+          "unit": "BAG",
+          "qty": 12.0,
+          "rate": 65.0,
+          "amount": 780.0,
+          "gstRate": 5
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 9286.0,
+        "cgst": 665.25,
+        "sgst": 665.25,
+        "igst": 0.0,
+        "roundOff": 0.5
+      },
+      "confidence": {},
+      "pages": [
+        2
+      ]
+    },
+    {
+      "header": {
+        "vendorName": "Sri Murugan Hardwares",
+        "vendorGstin": "33ABCPM4521K1ZV",
+        "billNo": "SMH/2526/1052",
+        "billDate": "2026-04-07",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "Jute Bag",
+          "hsn": "6305",
+          "unit": "NOS",
+          "qty": 25.0,
+          "rate": 38.0,
+          "amount": 950.0,
+          "gstRate": 5
+        },
+        {
+          "description": "Paint Brush 4 inch",
+          "hsn": "9603",
+          "unit": "NOS",
+          "qty": 4.0,
+          "rate": 120.0,
+          "amount": 480.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Waterproof Compound 1L",
+          "hsn": "3824",
+          "unit": "LTR",
+          "qty": 2.0,
+          "rate": 310.0,
+          "amount": 620.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Binding Wire",
+          "hsn": "7217",
+          "unit": "KG",
+          "qty": 25.0,
+          "rate": 92.0,
+          "amount": 2300.0,
+          "gstRate": 18
+        },
+        {
+          "description": "MS Nails 3 inch",
+          "hsn": "7317",
+          "unit": "KG",
+          "qty": 12.0,
+          "rate": 110.0,
+          "amount": 1320.0,
+          "gstRate": 18
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 6567.0,
+        "cgst": 448.55,
+        "sgst": 448.55,
+        "igst": 0.0,
+        "roundOff": -0.1
+      },
+      "confidence": {},
+      "pages": [
+        3
+      ]
+    },
+    {
+      "header": {
+        "vendorName": "Sri Murugan Hardwares",
+        "vendorGstin": "33ABCPM4521K1ZV",
+        "billNo": "SMH/2526/1060",
+        "billDate": "2026-04-10",
+        "vehicleNo": "TN74 Z 5512",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "Jute Bag",
+          "hsn": "6305",
+          "unit": "NOS",
+          "qty": 10.0,
+          "rate": 38.0,
+          "amount": 380.0,
+          "gstRate": 5
+        },
+        {
+          "description": "Cement OPC 53 Grade",
+          "hsn": "2523",
+          "unit": "BAG",
+          "qty": 40.0,
+          "rate": 395.0,
+          "amount": 15800.0,
+          "gstRate": 28
+        },
+        {
+          "description": "PVC Elbow 4 inch",
+          "hsn": "3917",
+          "unit": "NOS",
+          "qty": 40.0,
+          "rate": 85.0,
+          "amount": 3400.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Teak Door Handle",
+          "hsn": "8302",
+          "unit": "NOS",
+          "qty": 15.0,
+          "rate": 240.0,
+          "amount": 3600.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Coir Rope",
+          "hsn": "5607",
+          "unit": "KG",
+          "qty": 12.0,
+          "rate": 75.0,
+          "amount": 900.0,
+          "gstRate": 5
+        },
+        {
+          "description": "Paint Brush 4 inch",
+          "hsn": "9603",
+          "unit": "NOS",
+          "qty": 5.0,
+          "rate": 120.0,
+          "amount": 600.0,
+          "gstRate": 18
+        },
+        {
+          "description": "PVC Pipe 4 inch 6kg",
+          "hsn": "3917",
+          "unit": "NOS",
+          "qty": 4.0,
+          "rate": 450.0,
+          "amount": 1800.0,
+          "gstRate": 18
+        },
+        {
+          "description": "MS Nails 3 inch",
+          "hsn": "7317",
+          "unit": "KG",
+          "qty": 12.0,
+          "rate": 110.0,
+          "amount": 1320.0,
+          "gstRate": 18
+        },
+        {
+          "description": "River Sand (per bag)",
+          "hsn": "2505",
+          "unit": "BAG",
+          "qty": 10.0,
+          "rate": 65.0,
+          "amount": 650.0,
+          "gstRate": 5
+        },
+        {
+          "description": "Waterproof Compound 1L",
+          "hsn": "3824",
+          "unit": "LTR",
+          "qty": 2.0,
+          "rate": 310.0,
+          "amount": 620.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Binding Wire",
+          "hsn": "7217",
+          "unit": "KG",
+          "qty": 12.0,
+          "rate": 92.0,
+          "amount": 1104.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Hacksaw Blade",
+          "hsn": "8202",
+          "unit": "NOS",
+          "qty": 12.0,
+          "rate": 45.0,
+          "amount": 540.0,
+          "gstRate": 18
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 37572.0,
+        "cgst": 3428.81,
+        "sgst": 3428.81,
+        "igst": 0.0,
+        "roundOff": 0.38
+      },
+      "confidence": {},
+      "pages": [
+        4,
+        5
+      ]
+    },
+    {
+      "header": {
+        "vendorName": "Sri Murugan Hardwares",
+        "vendorGstin": "33ABCPM4521K1ZV",
+        "billNo": "SMH/2526/1066",
+        "billDate": "2026-04-14",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "Paint Brush 4 inch",
+          "hsn": "9603",
+          "unit": "NOS",
+          "qty": 15.0,
+          "rate": 120.0,
+          "amount": 1800.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Cement OPC 53 Grade",
+          "hsn": "2523",
+          "unit": "BAG",
+          "qty": 40.0,
+          "rate": 395.0,
+          "amount": 15800.0,
+          "gstRate": 28
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 22348.0,
+        "cgst": 2374.0,
+        "sgst": 2374.0,
+        "igst": 0.0,
+        "roundOff": 0.0
+      },
+      "confidence": {},
+      "pages": [
+        6
+      ]
+    },
+    {
+      "header": {
+        "vendorName": "Sri Murugan Hardwares",
+        "vendorGstin": "33ABCPM4521K1ZV",
+        "billNo": "SMH/2526/1071",
+        "billDate": "2026-04-18",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "Paint Brush 4 inch",
+          "hsn": "9603",
+          "unit": "NOS",
+          "qty": 15.0,
+          "rate": 120.0,
+          "amount": 1800.0,
+          "gstRate": 18
+        },
+        {
+          "description": "PVC Elbow 4 inch",
+          "hsn": "3917",
+          "unit": "NOS",
+          "qty": 2.0,
+          "rate": 85.0,
+          "amount": 170.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Coir Rope",
+          "hsn": "5607",
+          "unit": "KG",
+          "qty": 12.0,
+          "rate": 75.0,
+          "amount": 900.0,
+          "gstRate": 5
+        },
+        {
+          "description": "Cement OPC 53 Grade",
+          "hsn": "2523",
+          "unit": "BAG",
+          "qty": 25.0,
+          "rate": 395.0,
+          "amount": 9875.0,
+          "gstRate": 28
+        },
+        {
+          "description": "PVC Pipe 4 inch 6kg",
+          "hsn": "3917",
+          "unit": "NOS",
+          "qty": 10.0,
+          "rate": 450.0,
+          "amount": 4500.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Hacksaw Blade",
+          "hsn": "8202",
+          "unit": "NOS",
+          "qty": 20.0,
+          "rate": 45.0,
+          "amount": 900.0,
+          "gstRate": 18
+        },
+        {
+          "description": "River Sand (per bag)",
+          "hsn": "2505",
+          "unit": "BAG",
+          "qty": 40.0,
+          "rate": 65.0,
+          "amount": 2600.0,
+          "gstRate": 5
+        },
+        {
+          "description": "Waterproof Compound 1L",
+          "hsn": "3824",
+          "unit": "LTR",
+          "qty": 40.0,
+          "rate": 310.0,
+          "amount": 12400.0,
+          "gstRate": 18
+        },
+        {
+          "description": "Jute Bag",
+          "hsn": "6305",
+          "unit": "NOS",
+          "qty": 4.0,
+          "rate": 38.0,
+          "amount": 152.0,
+          "gstRate": 5
+        },
+        {
+          "description": "Binding Wire",
+          "hsn": "7217",
+          "unit": "KG",
+          "qty": 10.0,
+          "rate": 92.0,
+          "amount": 920.0,
+          "gstRate": 18
+        },
+        {
+          "description": "MS Nails 3 inch",
+          "hsn": "7317",
+          "unit": "KG",
+          "qty": 40.0,
+          "rate": 110.0,
+          "amount": 4400.0,
+          "gstRate": 18
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 46081.0,
+        "cgst": 3731.9,
+        "sgst": 3731.9,
+        "igst": 0.0,
+        "roundOff": 0.2
+      },
+      "confidence": {},
+      "pages": [
+        7,
+        8
+      ]
+    }
+  ]
+}

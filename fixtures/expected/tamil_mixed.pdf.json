@@ -1,0 +1,59 @@
+{
+  "file": "tamil_mixed.pdf",
+  "synthetic": true,
+  "layout": "Tamil + English mixed bill with discount",
+  "kind": "typed",
+  "docKind": "BILL",
+  "bills": [
+    {
+      "header": {
+        "vendorName": "Sri Lakshmi Electricals",
+        "vendorGstin": "33BQLPS3390D1ZQ",
+        "billNo": "SLE/889",
+        "billDate": "2026-04-28",
+        "partyGstin": "33AAATM1234C1ZC"
+      },
+      "lines": [
+        {
+          "description": "எல்இடி விளக்கு LED Tube Light 20W",
+          "hsn": "9405",
+          "unit": "NOS",
+          "qty": 24.0,
+          "rate": 210.0,
+          "amount": 5040.0,
+          "gstRate": 18
+        },
+        {
+          "description": "செப்பு கம்பி Copper Wire 2.5 sqmm",
+          "hsn": "8544",
+          "unit": "MTR",
+          "qty": 180.0,
+          "rate": 32.5,
+          "amount": 5850.0,
+          "gstRate": 18
+        },
+        {
+          "description": "மின்விசிறி Ceiling Fan 1200mm",
+          "hsn": "8414",
+          "unit": "NOS",
+          "qty": 6.0,
+          "rate": 1850.0,
+          "amount": 10545.0,
+          "gstRate": 18
+        }
+      ],
+      "charges": [],
+      "printed": {
+        "grandTotal": 25293.0,
+        "cgst": 1929.15,
+        "sgst": 1929.15,
+        "igst": 0.0,
+        "roundOff": -0.3
+      },
+      "confidence": {},
+      "pages": [
+        1
+      ]
+    }
+  ]
+}

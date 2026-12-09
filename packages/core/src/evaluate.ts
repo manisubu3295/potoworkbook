@@ -22,7 +22,7 @@ export interface BillScore {
 const norm = (s: unknown) =>
   String(s ?? '')
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim();
 
 /** Token-set similarity (0..1). */
@@ -37,6 +37,7 @@ export function textSimilarity(a: unknown, b: unknown): number {
 
 function valueOk(field: string, expected: unknown, actual: unknown): boolean {
   if (expected == null || expected === '') return actual == null || actual === '';
+  if (expected === 0 && actual == null) return true; // e.g. IGST 0 on an intra-state bill = not printed
   if (typeof expected === 'number') return typeof actual === 'number' && approxEqual(expected, actual, 0.01);
   if (field === 'vendorGstin' || field === 'partyGstin') return normalizeGstin(String(expected)) === normalizeGstin(String(actual ?? ''));
   if (field === 'description' || field === 'vendorName') return textSimilarity(expected, actual) >= 0.8;

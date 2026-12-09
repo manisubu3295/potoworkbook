@@ -16,6 +16,13 @@ export interface ExtractionSettings {
   confidenceThreshold: number;
   /** master switch for the AI step (privacy) */
   aiEnabled: boolean;
+  /**
+   * OCR engine for scans and photos.
+   *  TESSERACT      local only, nothing leaves the server
+   *  AUTO           Tesseract first; pages of bills that fail the check are re-read with Google Vision
+   *  GOOGLE_VISION  every scanned page goes to Google Vision (Tesseract if Vision fails)
+   */
+  ocrEngine: 'TESSERACT' | 'AUTO' | 'GOOGLE_VISION';
 }
 
 export const DEFAULT_EXTRACTION: ExtractionSettings = {
@@ -23,6 +30,7 @@ export const DEFAULT_EXTRACTION: ExtractionSettings = {
   tolerance: 1.0,
   confidenceThreshold: 0.8,
   aiEnabled: true,
+  ocrEngine: ((e: string) => (e === 'auto' ? 'AUTO' : e.includes('google') ? 'GOOGLE_VISION' : 'TESSERACT'))((process.env.OCR_ENGINE ?? '').toLowerCase()),
 };
 
 @Injectable()
@@ -64,6 +72,7 @@ export class SettingsController {
     if (!(next.tolerance >= 0 && next.tolerance <= 100)) throw fail.bad('Tolerance must be between 0 and 100 rupees.');
     if (!(next.confidenceThreshold >= 0 && next.confidenceThreshold <= 1)) throw fail.bad('Confidence threshold must be between 0 and 1.');
     next.aiEnabled = !!next.aiEnabled;
+    if (!['TESSERACT', 'AUTO', 'GOOGLE_VISION'].includes(next.ocrEngine)) throw fail.bad('Unknown OCR engine.', 'Choose TESSERACT, AUTO or GOOGLE_VISION.');
     await this.settings.set('extraction', next);
     await this.audit.log(u, 'UPDATE', 'Setting', 'extraction', old, next);
     return next;

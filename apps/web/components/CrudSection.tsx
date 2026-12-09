@@ -137,7 +137,7 @@ export function CrudSection({
                     <input type="checkbox" className="h-5 w-5 accent-navy-800" checked={!!edit[f.key]} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.checked })} /> Yes
                   </label>
                 ) : f.type === 'select' ? (
-                  <SearchSelect value={edit[f.key]} options={f.options ?? []} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
+                  <SearchSelect ariaLabel={f.label} value={edit[f.key]} options={f.options ?? []} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
                 ) : (
                   <Input value={edit[f.key] ?? ''} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.value })} />
                 )}
