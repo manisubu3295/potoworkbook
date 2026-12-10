@@ -23,7 +23,7 @@ interface Section {
  *   1. Internal Estimate (if made)
  *   2. Quotations: own-organisation quotation, store quotations as received (original pages + checked data),
  *      comparison statement, requests sent; or the "No store quotation" page
- *   3. Purchase Order / Work Order (with the Ratified mark when it applies)
+ *   3. Purchase Order / Work Order
  *   4. The bill / items list: original pages + the checked data table
  *   5. Workbook entries of this order
  * Every section starts on a new page with a band showing the order number, district, site and vendor.
@@ -85,10 +85,10 @@ export class PurchaseFileService {
     const band = `${o.type} ${orderNo}  ·  ${district.name}  ·  ${site.name}${vendor ? `  ·  ${vendor}` : ''}`;
     const sections: Section[] = [];
 
-    // 1. Internal Estimate
+    // 1. Estimate
     for (const estimate of estimates) {
       const h = await estimateHtml(this.prisma, this.docs, estimate.id);
-      sections.push({ title: 'Internal Estimate', detail: `${estimate.number ?? ''} · ${ratesLabel(estimate.content as any)}`, date: new Date(`${estimateDateOf(estimate)}T12:00:00+05:30`), pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
+      sections.push({ title: 'Estimate', detail: `${estimate.number ?? ''} · ${ratesLabel(estimate.content as any)}`, date: new Date(`${estimateDateOf(estimate)}T12:00:00+05:30`), pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
     }
 
     // 2. Quotations (not in the four-report file)
@@ -123,7 +123,7 @@ export class PurchaseFileService {
 
     // 3. The order itself
     const oh = await this.docs.orderHtml(o.id);
-    sections.push({ title: o.type === 'WO' ? 'Work Order' : 'Purchase Order', detail: `${orderNo}${o.ratified ? ' · ratified after purchase' : ''} · ${o.status.replace(/_/g, ' ').toLowerCase()}`, date: o.docDate, pdf: await this.docs.renderPdf(oh.html, oh.footer, { band, paper: oh.paper }) });
+    sections.push({ title: o.type === 'WO' ? 'Work Order' : 'Purchase Order', detail: `${orderNo} · ${o.status.replace(/_/g, ' ').toLowerCase()}`, date: o.docDate, pdf: await this.docs.renderPdf(oh.html, oh.footer, { band, paper: oh.paper }) });
 
     // 4. The bill / items list
     if (bill && !four) sections.push(...(await this.billSections(bill, 'Bill', band, lh, cfg)));

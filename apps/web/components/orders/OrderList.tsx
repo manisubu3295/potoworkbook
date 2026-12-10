@@ -19,7 +19,6 @@ export interface OrderRow {
   site: string;
   grandTotal: string;
   docDate: string;
-  ratified: boolean;
   lineCount: number;
 }
 interface Page {
@@ -36,12 +35,14 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   const [type, setType] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   useEffect(() => {
     const h = setTimeout(() => (setDebounced(q.trim()), setPage(1)), 300);
     return () => clearTimeout(h);
   }, [q]);
-  const params = new URLSearchParams({ ...base, ...(type ? { type } : {}), ...(debounced ? { q: debounced } : {}), page: String(page) });
+  const params = new URLSearchParams({ ...base, ...(type ? { type } : {}), ...(debounced ? { q: debounced } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page: String(page) });
   const { data, isLoading } = useSWR<Page>(`/orders?${params}`, fetcher, { keepPreviousData: true, refreshInterval: 30_000 });
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   return (
@@ -62,6 +63,21 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
             </button>
           ))}
         </div>
+        <div className="flex items-center gap-2 text-sm">
+          <label className="flex items-center gap-1.5">
+            <span className="text-ink-muted">From</span>
+            <input type="date" className="input w-auto" value={from} max={to || undefined} onChange={(e) => (setFrom(e.target.value), setPage(1))} aria-label="Orders from date" />
+          </label>
+          <label className="flex items-center gap-1.5">
+            <span className="text-ink-muted">To</span>
+            <input type="date" className="input w-auto" value={to} min={from || undefined} onChange={(e) => (setTo(e.target.value), setPage(1))} aria-label="Orders to date" />
+          </label>
+          {(from || to) && (
+            <button className="min-h-[36px] rounded-md px-2 text-navy-700 hover:underline" onClick={() => (setFrom(''), setTo(''), setPage(1))}>
+              Clear dates
+            </button>
+          )}
+        </div>
       </div>
       {isLoading && !data ? (
         <ListSkeleton />
@@ -77,7 +93,6 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
                   <p className="truncate font-medium tabular-nums">{o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : o.draftRef}</p>
                   <p className="truncate text-xs text-ink-muted">
                     {o.vendorName || 'Vendor not filled in'} · {o.site} · {fmt(o.docDate)}
-                    {o.ratified ? ' · ratified' : ''}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1">

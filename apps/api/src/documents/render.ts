@@ -73,7 +73,6 @@ export interface RenderDoc {
   notes?: string | null;
   period?: string | null;
   signatory: { label: string; name?: string | null; designation?: string | null; forName: string };
-  ratified?: { billDate: string } | null;
   cancelled?: { reason: string } | null;
   footer?: string | null;
   internalNote?: string | null;
@@ -170,7 +169,6 @@ ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" 
 </div>
 <div class="title">${esc(d.title)}</div>
 <div class="badges">
-  ${d.ratified ? `<span class="badge">RATIFIED AFTER PURCHASE · Bill dated ${esc(displayDate(d.ratified.billDate))}</span>` : ''}
   ${d.cancelled ? `<span class="badge cancel">CANCELLED · ${esc(d.cancelled.reason)}</span>` : ''}
   ${d.internalNote ? `<span class="badge internal">${esc(d.internalNote)}</span>` : ''}
 </div>

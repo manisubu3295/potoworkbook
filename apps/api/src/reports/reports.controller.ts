@@ -124,7 +124,7 @@ export class ReportsController {
         taxable: Number(o.taxable),
         gst: Number(o.totalTax),
         total: Number(o.grandTotal),
-        status: o.status === 'CANCELLED' ? 'Cancelled' : o.ratified ? 'Approved · ratified' : 'Approved',
+        status: o.status === 'CANCELLED' ? 'Cancelled' : 'Approved',
       }));
       const live = rows.filter((r) => r.status !== 'Cancelled');
       tables.push({

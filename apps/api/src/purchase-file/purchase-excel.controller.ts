@@ -157,7 +157,6 @@ export class PurchaseExcelController {
         orderTaxable: r2(ot.taxable),
         orderGst: r2(ot.totalTax),
         orderTotal: r2(ot.grandTotal),
-        ratified: o.ratified ? 'Yes' : '',
         workbookRows: wbo.length,
         workbookTotal: wbo.length ? r2(wbo.reduce((s, r) => s + Number(r.total), 0)) : null,
       });
@@ -192,7 +191,6 @@ export class PurchaseExcelController {
             { key: 'orderTaxable', label: 'Order taxable', type: 'money' },
             { key: 'orderGst', label: 'Order GST', type: 'money' },
             { key: 'orderTotal', label: 'Order total', type: 'money' },
-            { key: 'ratified', label: 'Ratified after purchase' },
             { key: 'workbookRows', label: 'Workbook rows', type: 'number' },
             { key: 'workbookTotal', label: 'Workbook total', type: 'money' },
           ],
@@ -206,7 +204,7 @@ export class PurchaseExcelController {
           total: { orderNo: 'Total', amount: sum(billRows, 'amount') },
         },
         {
-          title: 'Internal estimate items',
+          title: 'Estimate items',
           columns: [{ key: 'orderNo', label: 'Order no.' }, { key: 'estimateNo', label: 'Estimate no.' }, { key: 'estimateDate', label: 'Estimate date', type: 'date' }, { key: 'rates', label: 'Rates' }, ...ITEM_COLS],
           rows: estRows,
           // several estimates of one purchase are alternatives, so their lines are not added up

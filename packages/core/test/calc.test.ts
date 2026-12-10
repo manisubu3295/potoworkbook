@@ -9,7 +9,6 @@ import {
   normalizeGstin,
   parseAmount,
   parseIndianDate,
-  isRatifiedAfterPurchase,
   supplyTypeFor,
   validateExtraction,
   ExtractedBill,
@@ -164,11 +163,6 @@ describe('parsing', () => {
   it('formats INR', () => expect(formatINR(1234567.5)).toBe('12,34,567.50'));
 });
 
-describe('ratified after purchase', () => {
-  it('bill earlier than PO date', () => expect(isRatifiedAfterPurchase('2026-04-01', '2026-04-10')).toBe(true));
-  it('same day is not ratified', () => expect(isRatifiedAfterPurchase('2026-04-10', '2026-04-10')).toBe(false));
-  it('no bill date', () => expect(isRatifiedAfterPurchase(null, '2026-04-10')).toBe(false));
-});
 
 describe('validation gate', () => {
   const base: ExtractedBill = {

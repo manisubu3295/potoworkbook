@@ -26,7 +26,6 @@ interface OrderResponse {
   draftRef: string;
   docDate: string;
   billDate: string | null;
-  ratified: boolean;
   billId: string | null;
   noQuotationReason: string | null;
   cancelReason: string | null;
@@ -43,6 +42,7 @@ interface OrderResponse {
   templates: { id: string; name: string; isDefault: boolean }[];
   template: { templateId: string; version: number } | null;
   estimates: EstimateRow[];
+  referenceOptions: { kind: 'QUOTATION' | 'ESTIMATE'; label: string; text: string; date: string | null }[];
   workbookRows: number;
   createdByName?: string;
   approvedByName?: string;
@@ -123,7 +123,6 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
   const totals = totalsOf(c as any);
   const isWO = order.type === 'WO';
   const name = order.number ? `${order.number}${order.revision ? `-R${order.revision}` : ''}` : order.draftRef;
-  const ratified = !!doc.billDate && doc.billDate < toLocalIso(new Date(order.docDate)) ? true : order.billDateLocked ? order.ratified : false;
 
   const flush = async () => {
     if (!save.isDirty()) return;
@@ -169,7 +168,6 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
           <h1 className="h-page truncate tabular-nums">{name}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <StatusBadge status={order.status} />
-            {ratified && <span className="chip border border-attention-ring bg-attention-bg text-attention">Ratified after purchase</span>}
             {order.canEdit && !amending && <span className={clsx('text-xs', save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
           </div>
         </div>
@@ -242,11 +240,6 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
                 <input type="date" className="input" value={doc.billDate ?? ''} max={todayIso()} readOnly={!order.canEdit} onChange={(e) => change((d) => ({ ...d, billDate: e.target.value || null }))} />
               )}
             </Field>
-            {ratified && (
-              <p className="flex items-start gap-2 rounded-lg bg-attention-bg px-3 py-2 text-sm sm:col-span-2">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-attention" /> The bill is dated before this order, so the order and its PDF carry the mark “Ratified after purchase”.
-              </p>
-            )}
           </section>
 
           <section className="card space-y-3 p-4" aria-labelledby="vendor-h">
@@ -276,11 +269,30 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
             <h2 id="ref-h" className="h-section">
               Reference
             </h2>
+            {editable && order.referenceOptions?.length > 0 && (
+              <Field label="Refer to" help="Fills the reference line and date from the chosen document">
+                <select
+                  className="input"
+                  value=""
+                  onChange={(e) => {
+                    const r = order.referenceOptions[Number(e.target.value)];
+                    if (r) setC({ referenceText: r.text, referenceDate: r.date });
+                  }}
+                >
+                  <option value="">Choose a quotation or estimate…</option>
+                  {order.referenceOptions.map((r, i) => (
+                    <option key={i} value={i}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <div className="grid gap-3 sm:grid-cols-[1fr_180px]">
               <Field label="Reference line" help="For example: With reference to your quotation">
                 <input className="input" value={c.referenceText ?? ''} readOnly={!editable} onChange={(e) => setC({ referenceText: e.target.value || null })} />
               </Field>
-              <Field label="Reference date" help="Only if you know it">
+              <Field label="Reference date">
                 <div className="flex gap-1">
                   <input type="date" className="input" value={c.referenceDate ?? ''} readOnly={!editable} onChange={(e) => setC({ referenceDate: e.target.value || null })} />
                   {editable && c.referenceDate && (

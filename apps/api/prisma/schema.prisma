@@ -390,6 +390,8 @@ model Order {
   type               DocType // PO or WO
   status             OrderStatus   @default(DRAFT)
   number             String?
+  /// the running number inside `number` (03 in AVTM/03/26-27), for listing in number order
+  numberSeq          Int?
   revision           Int           @default(0)
   entityId           String
   districtId         String
@@ -400,7 +402,6 @@ model Order {
   /// real creation date (system); never editable
   docDate            DateTime      @default(now())
   billDate           DateTime?     @db.Date
-  ratified           Boolean       @default(false)
   /// full editable document (header, vendor block, lines, charges, terms, signatory...)
   content            Json
   taxable            Decimal       @default(0) @db.Decimal(14, 2)

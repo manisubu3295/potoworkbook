@@ -177,14 +177,14 @@ export async function purchaseReportsXlsx(prisma: PrismaService, docs: Documents
   const book = new ExcelJS.Workbook();
   book.creator = 'PO Workbook';
 
-  // 1. Internal estimates
+  // 1. Estimates
   estimates.forEach((e, i) => {
     const c = e.content as any;
-    const name = estimates.length > 1 ? `Estimate ${i + 1}` : 'Internal estimate';
+    const name = estimates.length > 1 ? `Estimate ${i + 1}` : 'Estimate';
     const ws = book.addWorksheet(name);
-    sheetSetup(ws, `${c.title || 'Internal estimate'} ${e.number ?? ''}`, lh.orgName, ITEM_WIDTHS);
+    sheetSetup(ws, `${c.title || 'Estimate'} ${e.number ?? ''}`, lh.orgName, ITEM_WIDTHS);
     letterhead(ws, lh, COLS);
-    title(ws, c.title === 'RATE STATEMENT' ? c.title : 'INTERNAL ESTIMATE', COLS);
+    title(ws, c.title === 'RATE STATEMENT' ? c.title : 'ESTIMATE', COLS);
     refs(
       ws,
       [['For', [c.to?.name, c.to?.address].filter(Boolean).join(', ')], ['Subject', c.subject ?? ''], ...(c.referenceText || c.referenceDate ? ([['Reference', `${c.referenceText ?? ''}${c.referenceDate ? ` dated ${displayDate(c.referenceDate)}` : ''}`]] as [string, string][]) : [])],
@@ -217,7 +217,7 @@ export async function purchaseReportsXlsx(prisma: PrismaService, docs: Documents
     const ws = book.addWorksheet(o.type === 'WO' ? 'Work order' : 'Purchase order');
     sheetSetup(ws, `${o.type} ${orderNo}`, lh.orgName, ITEM_WIDTHS);
     letterhead(ws, lh, COLS);
-    title(ws, oc?.title || (o.type === 'WO' ? 'WORK ORDER' : 'PURCHASE ORDER'), COLS, o.ratified ? `RATIFIED AFTER PURCHASE · Bill dated ${o.billDate ? displayDate(toLocalIso(o.billDate)) : ''}` : o.status === 'APPROVED' ? undefined : `${o.status.replace(/_/g, ' ')}`);
+    title(ws, oc?.title || (o.type === 'WO' ? 'WORK ORDER' : 'PURCHASE ORDER'), COLS, o.status === 'APPROVED' ? undefined : `${o.status.replace(/_/g, ' ')}`);
     refs(
       ws,
       [

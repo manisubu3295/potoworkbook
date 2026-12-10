@@ -3,7 +3,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { DocType, OrderStatus, Prisma } from '@prisma/client';
 import { copyLines, draftRef, fyRange, fyStart, OrderContent, quotationGateOk, toLocalIso } from '@pow/core';
-import { ratesLabel } from '../purchase-file/estimate.controller';
+import { estimateDateOf, ratesLabel } from '../purchase-file/estimate.controller';
+import { displayDate } from '@pow/core';
 import { randomBytes } from 'crypto';
 import type { Response } from 'express';
 import { AuditService } from '../audit/audit.service';
@@ -52,6 +53,32 @@ export class OrdersController {
     return o;
   }
 
+  /**
+   * What the PO's reference line can point at: the store's own uploaded quotations (as printed) first, then the
+   * purchase's internal estimates, newest first. Each carries the document's own date.
+   */
+  private async referenceOptions(orderId: string | null, billId: string | null, vendorId: string | null) {
+    const [quotes, estimates] = await Promise.all([
+      billId ? this.prisma.bill.findMany({ where: { forBillId: billId, kind: 'QUOTATION', status: { in: ['REVIEWED', 'PO_CREATED'] } }, orderBy: { createdAt: 'desc' } }) : [],
+      this.prisma.estimate.findMany({ where: { OR: [...(orderId ? [{ orderId }] : []), ...(billId ? [{ billId }] : [])] }, orderBy: { createdAt: 'desc' } }),
+    ]);
+    const sameStoreFirst = [...quotes].sort((a, b) => Number(b.vendorId === vendorId && !!vendorId) - Number(a.vendorId === vendorId && !!vendorId));
+    return [
+      ...sameStoreFirst.map((q) => ({
+        kind: 'QUOTATION' as const,
+        label: `Quotation ${q.billNo ?? ''} · ${q.vendorName ?? 'store'}${q.billDate ? ` · ${displayDate(toLocalIso(q.billDate))}` : ''}`,
+        text: `With reference to your quotation${q.billNo ? ` no. ${q.billNo}` : ''}`,
+        date: q.billDate ? toLocalIso(q.billDate) : null,
+      })),
+      ...estimates.map((e) => ({
+        kind: 'ESTIMATE' as const,
+        label: `Estimate ${e.number ?? ''} · ${ratesLabel(e.content as any)} · ${displayDate(estimateDateOf(e))}`,
+        text: `With reference to estimate ${e.number ?? ''}`.trim(),
+        date: estimateDateOf(e),
+      })),
+    ];
+  }
+
   private canEdit(u: AuthUser, o: { status: OrderStatus; createdById: string }) {
     if (!EDITABLE.includes(o.status)) return false;
     if (u.role === 'VIEWER') return false;
@@ -77,6 +104,8 @@ export class OrdersController {
     @Query('fy') fy?: string,
     @Query('q') q?: string,
     @Query('page') pageQ?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
     const page = Math.max(1, Number(pageQ) || 1);
     const where: Prisma.OrderWhereInput = { ...(districtWhere(u) as any) };
@@ -88,6 +117,20 @@ export class OrdersController {
       const r = fyRange(start);
       where.docDate = { gte: new Date(`${r.from}T00:00:00+05:30`), lte: new Date(`${r.to}T23:59:59+05:30`) };
     }
+    // order date range, inside the chosen year
+    const iso = /^\d{4}-\d{2}-\d{2}$/;
+    if ((from && iso.test(from)) || (to && iso.test(to))) {
+      const range: Prisma.DateTimeFilter = { ...((where.docDate as Prisma.DateTimeFilter) ?? {}) };
+      if (from && iso.test(from)) {
+        const f = new Date(`${from}T00:00:00+05:30`);
+        if (!range.gte || f > (range.gte as Date)) range.gte = f;
+      }
+      if (to && iso.test(to)) {
+        const t = new Date(`${to}T23:59:59+05:30`);
+        if (!range.lte || t < (range.lte as Date)) range.lte = t;
+      }
+      where.docDate = range;
+    }
     if (q?.trim()) {
       const s = q.trim();
       where.OR = [{ number: { contains: s, mode: 'insensitive' } }, { content: { path: ['vendor', 'name'], string_contains: s } }];
@@ -95,7 +138,8 @@ export class OrdersController {
     }
     const [total, rows] = await Promise.all([
       this.prisma.order.count({ where }),
-      this.prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * PAGE, take: PAGE }),
+      // numbered orders in number order (01, 02, 03 …), then drafts in the order they were made
+      this.prisma.order.findMany({ where, orderBy: [{ type: 'asc' }, { numberSeq: { sort: 'asc', nulls: 'last' } }, { seqId: 'asc' }], skip: (page - 1) * PAGE, take: PAGE }),
     ]);
     const sites = new Map((await this.prisma.site.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.siteId))] } }, select: { id: true, name: true } })).map((s) => [s.id, s.name]));
     return {
@@ -127,6 +171,7 @@ export class OrdersController {
       o.approvedById ? this.prisma.user.findUnique({ where: { id: o.approvedById }, select: { name: true } }) : null,
     ]);
     const templates = await this.prisma.headerTemplate.findMany({ where: { entityId: o.entityId, active: true }, select: { id: true, name: true, isDefault: true } });
+    const referenceOptions = await this.referenceOptions(o.id, o.billId, o.vendorId);
     const [estimateRows, workbookRows] = await Promise.all([
       this.prisma.estimate.findMany({ where: { orderId: id }, orderBy: { createdAt: 'asc' }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true, content: true } }),
       this.prisma.workbookEntry.count({ where: { orderId: id } }),
@@ -149,6 +194,7 @@ export class OrdersController {
       templates,
       template: tv,
       estimates: estimateRows.map(({ content, ...x }) => ({ ...x, rates: ratesLabel(content as any) })),
+      referenceOptions,
       workbookRows,
       createdByName: createdBy?.name,
       approvedByName: approvedBy?.name,
@@ -186,6 +232,7 @@ export class OrdersController {
     const h = d.header ?? {};
     const vendor = bill.vendorId ? await this.prisma.vendor.findUnique({ where: { id: bill.vendorId } }) : null;
     const lines = copyLines(d.lines ?? []).map((l, i) => ({ ...l, amountOverride: d.lines?.[i]?.amountOverride }));
+    const ref = (await this.referenceOptions(null, bill.id, bill.vendorId))[0] ?? null;
     const content: OrderContent = {
       title: type === 'WO' ? 'WORK ORDER' : 'PURCHASE ORDER',
       header: { orgName: tpl.config.orgName || entity.name, trustLine: tpl.config.trustLine ?? entity.trustLine },
@@ -196,9 +243,9 @@ export class OrdersController {
         phone: vendor?.phone ?? h.vendorPhone ?? null,
         email: vendor?.email ?? null,
       },
-      // the reference line is free text; its date is never filled automatically
-      referenceText: null,
-      referenceDate: null,
+      // the reference line points at the purchase's own estimate or store quotation, with that document's date
+      referenceText: ref?.text ?? null,
+      referenceDate: ref?.date ?? null,
       indentNo: null,
       siteName: site.name,
       ...siteAddresses(site, entity),
@@ -229,7 +276,6 @@ export class OrdersController {
           templateVersionId: tpl.versionId,
           docDate: now,
           billDate: bill.billDate,
-          ratified: this.docs.ratified(bill.billDate, now),
           content: content as any,
           taxable: dec(t.taxable),
           totalTax: dec(t.totalTax),
@@ -316,7 +362,6 @@ export class OrdersController {
         content: content as any,
         templateVersionId,
         billDate,
-        ratified: this.docs.ratified(billDate, o.docDate),
         taxable: dec(t.taxable),
         totalTax: dec(t.totalTax),
         grandTotal: dec(t.grandTotal),
@@ -327,7 +372,7 @@ export class OrdersController {
     });
     if (Number(o.grandTotal) !== t.grandTotal || o.status !== status || o.templateVersionId !== templateVersionId)
       await this.audit.log(u, 'EDIT', 'Order', id, { grandTotal: Number(o.grandTotal), status: o.status }, { grandTotal: t.grandTotal, status });
-    return { ok: true, status: updated.status, ratified: updated.ratified, totals: t, updatedAt: updated.updatedAt };
+    return { ok: true, status: updated.status, totals: t, updatedAt: updated.updatedAt };
   }
 
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
@@ -368,7 +413,7 @@ export class OrdersController {
       if (locked[0]?.status !== 'PENDING_APPROVAL') throw fail.conflict('Someone else has already acted on this order.', 'Refresh to see its current state.');
       const now = new Date();
       const alloc = await this.numbering.allocate(tx, { entityId: o0.entityId, districtId: o0.districtId, docType: o0.type, date: o0.docDate, userId: u.id, orderId: id });
-      const o = await tx.order.update({ where: { id }, data: { status: 'APPROVED', number: alloc.number, approvedById: u.id, approvedAt: now } });
+      const o = await tx.order.update({ where: { id }, data: { status: 'APPROVED', number: alloc.number, numberSeq: alloc.seq, approvedById: u.id, approvedAt: now } });
       const bill = o.billId ? await tx.bill.findUnique({ where: { id: o.billId }, select: { billNo: true } }) : null;
       const rows = workbookRows(o, o.content as unknown as OrderContent, o.billDate ?? o.docDate, bill?.billNo);
       if (rows.length) await tx.workbookEntry.createMany({ data: rows });
@@ -539,4 +584,5 @@ export class OrdersController {
     const logs = await this.prisma.auditLog.findMany({ where: { entityType: 'Order', entityId: id }, orderBy: { at: 'asc' } });
     return logs.map((l) => ({ id: String(l.id), action: l.action, user: l.userEmail, at: l.at, old: l.oldValue, new: l.newValue }));
   }
+
 }

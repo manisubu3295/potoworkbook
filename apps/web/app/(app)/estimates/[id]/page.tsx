@@ -97,15 +97,10 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
               <input
                 className="input"
                 type="date"
-                min={madeIso}
                 value={c.estimateDate ?? madeIso}
                 readOnly={!editable}
                 onChange={(ev) => {
                   const v = ev.target.value;
-                  if (v && v < madeIso) {
-                    toast.error(`The date cannot be before ${displayDate(e.createdAt)}, the day the estimate was made.`);
-                    return;
-                  }
                   setC({ estimateDate: v && v !== madeIso ? v : null });
                 }}
               />

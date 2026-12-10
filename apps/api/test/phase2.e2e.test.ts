@@ -203,17 +203,23 @@ describe('PO lifecycle', () => {
   let orderId: string;
   let billId: string;
 
-  it('creates a draft from the bill: lines, vendor, site addresses carried over; ratified mark; no auto reference date', async () => {
+  it('creates a draft from the bill: lines, vendor, site addresses carried over; reference from the estimate', async () => {
     const b = await reviewedBill({ billDate: '2026-11-30' });
     billId = b.id;
     await ctx.http().put(`/purchases/${b.id}/no-quotation`).set(auth(staff.token)).send({ reason: 'Emergency purchase at site' });
     const r = await ctx.http().post('/orders/from-bill').set(auth(staff.token)).send({ billId: b.id });
     orderId = r.body.id;
     const o = await ctx.http().get(`/orders/${orderId}`).set(auth(staff.token));
-    expect(o.body).toMatchObject({ status: 'DRAFT', type: 'PO', ratified: true, number: null, billDateLocked: true });
+    expect(o.body).toMatchObject({ status: 'DRAFT', type: 'PO', number: null, billDateLocked: true });
     expect(o.body.content.vendor.name).toBe('S.M. Timber Agency');
     expect(o.body.content.lines).toHaveLength(3);
+    // nothing to refer to yet; once an estimate is made it is offered with its own number and date
     expect(o.body.content.referenceDate).toBeNull();
+    expect(o.body.referenceOptions).toEqual([]);
+    const est = await ctx.http().post(`/orders/${orderId}/estimate`).set(auth(staff.token)).send({});
+    expect(est.status).toBe(201);
+    const o2 = await ctx.http().get(`/orders/${orderId}`).set(auth(staff.token));
+    expect(o2.body.referenceOptions[0]).toMatchObject({ kind: 'ESTIMATE', text: `With reference to estimate ${est.body.number}`, date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
     expect(o.body.content.billTo).toMatchObject({ name: 'Amrita Vidyalayam', address: 'Arani 632301', sendBillsTo: 'Head office, Coimbatore' });
     expect(o.body.content.deliverTo).toMatch(/Arani Road/);
     expect(o.body.totals.grandTotal).toBe(234702);
@@ -230,7 +236,6 @@ describe('PO lifecycle', () => {
     const after = await ctx.http().get(`/orders/${orderId}`).set(auth(staff.token));
     expect(after.body.docDate).toBe(docDate);
     expect(after.body.billDate.slice(0, 10)).toBe('2026-11-30');
-    expect(after.body.ratified).toBe(true);
     expect(after.body.content.bill.no).not.toBe('FAKE');
     expect(after.body.content.title).toBe('PURCHASE ORDER (URGENT)');
     expect(after.body.totals.grandTotal).toBe(234702 + 236);
@@ -285,7 +290,7 @@ describe('PO lifecycle', () => {
     expect(pdf.headers['content-type']).toBe('application/pdf');
     expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF');
     const html = await ctx.http().get(`/orders/${orderId}/preview`).set(auth(viewer.token));
-    expect(html.text).toMatch(/RATIFIED AFTER PURCHASE/);
+    expect(html.text).not.toMatch(/RATIFIED/);
     expect(html.text).toMatch(/-R1/);
     const share = await ctx.http().post(`/orders/${orderId}/share`).set(auth(viewer.token));
     const pub = await ctx.http().get(share.body.path.replace('/api', ''));
@@ -309,13 +314,13 @@ describe('PO lifecycle', () => {
     expect(a.body.number).not.toBe(o.body.number);
   });
 
-  it('WO from a bill uploaded under Work Orders; bill dated today is not ratified', async () => {
+  it('WO from a bill uploaded under Work Orders; bill dated today', async () => {
     const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
     const b = await reviewedBill({ orderType: 'WO', billDate: today });
     await ctx.http().put(`/purchases/${b.id}/no-quotation`).set(auth(staff.token)).send({ reason: 'Machine hire booked by phone' });
     const r = await ctx.http().post('/orders/from-bill').set(auth(staff.token)).send({ billId: b.id });
     const o = await ctx.http().get(`/orders/${r.body.id}`).set(auth(staff.token));
-    expect(o.body).toMatchObject({ type: 'WO', ratified: false });
+    expect(o.body).toMatchObject({ type: 'WO' });
     expect(o.body.content.title).toBe('WORK ORDER');
     const ws = await ctx.http().get(`/workspace/sites/${siteId}?type=WO`).set(auth(staff.token));
     expect(ws.body.purchases.map((p: any) => p.id)).toContain(b.id);
@@ -336,5 +341,20 @@ describe('templates', () => {
     expect((await ctx.http().post(`/templates/${t.id}/versions`).set(auth(ctx.adminToken)).send({ config: { ...t.latest.config, columns: { ...t.latest.config.columns, amount: false } } })).status).toBe(400);
     const prev = await ctx.http().post('/templates/preview').set(auth(staff.token)).send({ entityId, config: { ...t.latest.config, footer: 'Preview footer' } });
     expect(prev.text).toMatch(/Preview footer/);
+  });
+});
+
+describe('orders list', () => {
+  it('lists numbered orders in number order, then drafts; filters by order date', async () => {
+    const r = await ctx.http().get('/orders?type=PO').set(auth(ctx.adminToken));
+    expect(r.status).toBe(200);
+    const seqs = r.body.rows.filter((o: any) => o.numberSeq != null).map((o: any) => o.numberSeq);
+    expect(seqs).toEqual([...seqs].sort((a: number, b: number) => a - b));
+    const firstDraft = r.body.rows.findIndex((o: any) => o.numberSeq == null);
+    if (firstDraft >= 0) expect(r.body.rows.slice(firstDraft).every((o: any) => o.numberSeq == null)).toBe(true);
+    // a range with no orders, then today's
+    expect((await ctx.http().get('/orders?from=2000-01-01&to=2000-01-31').set(auth(ctx.adminToken))).body.total).toBe(0);
+    const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+    expect((await ctx.http().get(`/orders?from=${today}&to=${today}`).set(auth(ctx.adminToken))).body.total).toBeGreaterThan(0);
   });
 });

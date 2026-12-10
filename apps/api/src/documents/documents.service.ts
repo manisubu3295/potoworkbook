@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Entity, Prisma } from '@prisma/client';
-import { computeTotals, draftRef, EntityQuotationContent, isRatifiedAfterPurchase, OrderContent, Override, toLocalIso } from '@pow/core';
+import { computeTotals, draftRef, EntityQuotationContent, OrderContent, Override, toLocalIso } from '@pow/core';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -127,7 +127,6 @@ export class DocumentsService {
       notes: c.notes,
       period: c.period,
       signatory: { label: c.signatory?.label || cfg.signatoryLabel, name: c.signatory?.name ?? cfg.signatoryName ?? entity.signatory, designation: c.signatory?.designation, forName: header.orgName },
-      ratified: o.ratified && billDate ? { billDate } : null,
       cancelled: o.status === 'CANCELLED' ? { reason: o.cancelReason ?? '' } : null,
       footer: cfg.footer,
       template: cfg,
@@ -197,8 +196,4 @@ export class DocumentsService {
     return this.pdf.render(html, { footerLeft, ...extra });
   }
 
-  /** Ratified mark: the bill is dated before the order was created (calendar days, India time). */
-  ratified(billDate: Date | null, docDate: Date) {
-    return !!billDate && isRatifiedAfterPurchase(toLocalIso(billDate), docDate);
-  }
 }

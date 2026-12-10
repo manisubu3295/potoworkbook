@@ -33,8 +33,7 @@ function marginOf(v: unknown): number | null {
 
 /** How the estimate's rates were set, printed on it and shown in lists and exports. */
 /**
- * The estimate's printed date: the day it was made, or a later day the user chose. Never earlier than the
- * day it was made (integrity rule, section 9); an earlier date belongs in the reference line.
+ * The estimate's printed date: the day it was made, or any date the user chooses.
  */
 export function estimateDateOf(e: { createdAt: Date; content: unknown }): string {
   const made = toLocalIso(e.createdAt);
@@ -157,7 +156,6 @@ export class EstimateController {
     const asked = body.content?.estimateDate !== undefined ? body.content.estimateDate : (prev as any).estimateDate;
     if (asked != null && asked !== '') {
       if (typeof asked !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(asked) || isNaN(+new Date(asked))) throw fail.bad('The estimate date is not a valid date.');
-      if (asked < made) throw fail.bad(`The estimate date cannot be before ${displayDate(made)}, the day it was made.`, 'For an earlier date, fill in the reference line and reference date instead.');
       content.estimateDate = asked === made ? null : asked;
     } else content.estimateDate = null;
     if (!ESTIMATE_TITLES.includes(content.title)) content.title = 'INTERNAL ESTIMATE';
@@ -235,7 +233,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   const orderNo = o?.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : null;
   const doc: RenderDoc = {
     kind: 'ESTIMATE',
-    title: ESTIMATE_TITLES.includes(c.title) ? c.title : 'INTERNAL ESTIMATE',
+    title: c.title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'ESTIMATE',
     status: 'APPROVED',
     number: e.number,
     draftRef: e.number ?? '',
@@ -244,8 +242,6 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     refs: [
       ['Site', c.siteName || site.name],
       ['District', district.name],
-      ['Rates', ratesLabel(c)],
-      ...(orderNo ? ([[`${o!.type} no.`, orderNo]] as [string, string][]) : []),
     ],
     party: { label: 'For', name: c.to?.name ?? site.name, address: c.to?.address },
     subject: c.subject,
@@ -262,7 +258,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     template: cfg,
   };
   const num = e.number ?? 'Estimate';
-  return { html: renderDocumentHtml(doc), fileName: `Estimate-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Internal estimate ${num}` };
+  return { html: renderDocumentHtml(doc), fileName: `Estimate-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Estimate ${num}` };
 }
 
 /** Header new estimates start with: the saved default for the organisation, else its letterhead details. */

@@ -8,7 +8,7 @@ import { esc, fonts, money, nl, qty, RenderDoc } from './render';
  * (Sl.No, Item identifier, Item description / indent number, UOM, Qty, Unit price, Amount);
  * sub total, GST by rate, final total with the amount in words; indent reference; a terms box;
  * Prepared by / Order placed by / Approved by.
- * The integrity marks (Ratified after purchase, Cancelled, Draft) are kept.
+ * The Cancelled and Draft marks are kept.
  */
 export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null }): string {
   const lh = d.letterhead;
@@ -115,8 +115,8 @@ ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" 
   </div>
 </div>
 ${
-  d.ratified || d.cancelled
-    ? `<div class="marks">${d.ratified ? `<span class="mark">RATIFIED AFTER PURCHASE · Bill dated ${esc(displayDate(d.ratified.billDate))}</span>` : ''}${d.cancelled ? `<span class="mark x">CANCELLED · ${esc(d.cancelled.reason)}</span>` : ''}</div>`
+  d.cancelled
+    ? `<div class="marks">${d.cancelled ? `<span class="mark x">CANCELLED · ${esc(d.cancelled.reason)}</span>` : ''}</div>`
     : ''
 }
 <div class="parties">${to}${billTo}${deliver}</div>

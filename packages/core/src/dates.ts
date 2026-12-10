@@ -40,13 +40,6 @@ export function displayDate(isoDate: string | Date | null | undefined): string {
   return `${day}-${m}-${y}`;
 }
 
-/** True when bill date is strictly earlier than the document (creation) date, compared by calendar day. */
-export function isRatifiedAfterPurchase(billDate: string | null | undefined, docDate: Date | string): boolean {
-  if (!billDate) return false;
-  const doc = typeof docDate === 'string' ? docDate.slice(0, 10) : toLocalIso(docDate);
-  return billDate.slice(0, 10) < doc;
-}
-
 /** Calendar date in India Standard Time (UTC+5:30), as yyyy-mm-dd. */
 export function toLocalIso(d: Date): string {
   const ist = new Date(d.getTime() + 330 * 60 * 1000);

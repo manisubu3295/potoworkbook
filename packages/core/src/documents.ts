@@ -48,7 +48,7 @@ export interface OrderContent {
   period?: string | null;
   notes?: string | null;
   signatory: { label: string; name?: string | null; designation?: string | null };
-  /** Bill details as printed on the bill (for the "Bill date" field and the Ratified mark) */
+  /** Bill details as printed on the bill (for the "Bill date" field) */
   bill?: { no?: string | null; date?: string | null; vendorName?: string | null } | null;
 }
 
