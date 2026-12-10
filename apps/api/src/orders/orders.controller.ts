@@ -3,6 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { DocType, OrderStatus, Prisma } from '@prisma/client';
 import { copyLines, draftRef, fyRange, fyStart, OrderContent, quotationGateOk, toLocalIso } from '@pow/core';
+import { ratesLabel } from '../purchase-file/estimate.controller';
 import { randomBytes } from 'crypto';
 import type { Response } from 'express';
 import { AuditService } from '../audit/audit.service';
@@ -126,8 +127,8 @@ export class OrdersController {
       o.approvedById ? this.prisma.user.findUnique({ where: { id: o.approvedById }, select: { name: true } }) : null,
     ]);
     const templates = await this.prisma.headerTemplate.findMany({ where: { entityId: o.entityId, active: true }, select: { id: true, name: true, isDefault: true } });
-    const [estimate, workbookRows] = await Promise.all([
-      this.prisma.estimate.findUnique({ where: { orderId: id }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true } }),
+    const [estimateRows, workbookRows] = await Promise.all([
+      this.prisma.estimate.findMany({ where: { orderId: id }, orderBy: { createdAt: 'asc' }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true, content: true } }),
       this.prisma.workbookEntry.count({ where: { orderId: id } }),
     ]);
     const tv = o.templateVersionId ? await this.prisma.templateVersion.findUnique({ where: { id: o.templateVersionId }, select: { templateId: true, version: true } }) : null;
@@ -147,7 +148,7 @@ export class OrdersController {
       quotations,
       templates,
       template: tv,
-      estimate,
+      estimates: estimateRows.map(({ content, ...x }) => ({ ...x, rates: ratesLabel(content as any) })),
       workbookRows,
       createdByName: createdBy?.name,
       approvedByName: approvedBy?.name,

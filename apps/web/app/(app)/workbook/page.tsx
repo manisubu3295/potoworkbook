@@ -103,11 +103,14 @@ function Workbook() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="h-page">Workbook</h1>
-          <p className="text-sm text-ink-muted">Items from approved orders. “Full Excel” also has the bills, estimates and orders.</p>
+          <p className="text-sm text-ink-muted">Items from approved orders. “Full Excel” and “Full PDF” also have the bills, estimates and orders.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <a href={`/api/purchase-files/export.xlsx?${qs({ fy: f.fy, from: f.from, to: f.to, siteId: f.siteId })}`} className="btn-secondary min-h-[44px]" title="Bill, estimate, order and workbook, one sheet each">
             <FileSpreadsheet className="h-4 w-4" /> Full Excel
+          </a>
+          <a href={`/api/purchase-files/export.pdf?${qs({ fy: f.fy, from: f.from, to: f.to, siteId: f.siteId })}`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]" title="Bill, estimates, order and workbook in one PDF">
+            <FileDown className="h-4 w-4" /> Full PDF
           </a>
           <a href={`/api/workbook/export.xlsx?${query}`} className="btn-ghost min-h-[44px]">
             <FileSpreadsheet className="h-4 w-4" /> Workbook only

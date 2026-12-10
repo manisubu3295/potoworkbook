@@ -91,12 +91,11 @@ afterAll(async () => {
 });
 
 describe('internal estimate', () => {
-  it('is made from the order on the own letterhead, numbered from the EST series, one per order', async () => {
+  it('is made from the order on the own letterhead, numbered from the EST series', async () => {
     expect((await ctx.http().post(`/orders/${orderId}/estimate`).set(auth(viewer.token))).status).toBe(403);
     const e = await ctx.http().post(`/orders/${orderId}/estimate`).set(auth(staff.token)).send({});
     expect(e.status).toBe(201);
     expect(e.body.number).toMatch(/^AVTV\/EST\/\d\d-\d\d\/\d{4}$/);
-    expect((await ctx.http().post(`/orders/${orderId}/estimate`).set(auth(staff.token)).send({})).status).toBe(409);
     const g = await ctx.http().get(`/estimates/${e.body.id}`).set(auth(staff.token));
     expect(g.body.content.lines).toHaveLength(2);
     expect(g.body.label).toBe('INTERNAL, NOT A VENDOR QUOTATION');
@@ -223,10 +222,18 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     const e = await ctx.http().post(`/purchases/${b.id}/estimate`).set(auth(staff.token)).send({});
     expect(e.status).toBe(201);
     expect(e.body.number).toMatch(/^AVTV\/EST\/\d\d-\d\d\/\d{4}$/);
-    expect((await ctx.http().post(`/purchases/${b.id}/estimate`).set(auth(staff.token)).send({})).status).toBe(409);
+    // a second estimate at bill rate + 10 %: every rate moves, totals are worked out again
+    const e2 = await ctx.http().post(`/purchases/${b.id}/estimate`).set(auth(staff.token)).send({ marginPct: 10 });
+    expect(e2.status).toBe(201);
+    expect(e2.body.number).not.toBe(e.body.number);
+    const g2 = await ctx.http().get(`/estimates/${e2.body.id}`).set(auth(staff.token));
+    expect(g2.body.content.lines.map((l: any) => l.rate)).toEqual([418, 68.2]);
+    expect(g2.body.content.pricing).toEqual({ basis: 'MARGIN', marginPct: 10 });
+    expect((await ctx.http().get(`/estimates/${e2.body.id}/preview`).set(auth(staff.token))).text).toMatch(/Bill rate \+ 10%/);
+    expect((await ctx.http().post(`/purchases/${b.id}/estimate`).set(auth(staff.token)).send({ marginPct: 'abc' })).status).toBe(400);
     const st = await ctx.http().get(`/purchases/${b.id}/quotations`).set(auth(staff.token));
     expect(st.body.gate.ok).toBe(true);
-    expect(st.body.estimate.id).toBe(e.body.id);
+    expect(st.body.estimates.map((x: any) => x.rates)).toEqual(['Bill rate', 'Bill rate + 10%']);
     const g = await ctx.http().get(`/estimates/${e.body.id}`).set(auth(staff.token));
     expect(g.body.editable).toBe(true);
     expect(g.body.order).toBeNull();
@@ -236,13 +243,13 @@ describe('internal estimate before the order, and the one-file Excel', () => {
 
     const o = await ctx.http().post('/orders/from-bill').set(auth(staff.token)).send({ billId: b.id });
     expect(o.status).toBe(201);
-    expect((await ctx.prisma.estimate.findUniqueOrThrow({ where: { id: e.body.id } })).orderId).toBe(o.body.id);
+    expect((await ctx.prisma.estimate.findMany({ where: { billId: b.id } })).every((x) => x.orderId === o.body.id)).toBe(true);
     const od = await ctx.http().get(`/orders/${o.body.id}`).set(auth(staff.token));
-    expect(od.body.estimate.id).toBe(e.body.id);
+    expect(od.body.estimates).toHaveLength(2);
     // and it is the first section of the purchase file
     await ctx.http().get(`/orders/${o.body.id}/purchase-file.pdf`).set(auth(staff.token)).buffer(true).parse(binary);
     const job = await ctx.prisma.exportJob.findFirstOrThrow({ where: { kind: 'PURCHASE_FILE', params: { path: ['orderId'], equals: o.body.id } } });
-    expect((job.params as any).sections[0].title).toBe('Internal Estimate');
+    expect((job.params as any).sections.slice(0, 2).map((x: any) => x.title)).toEqual(['Internal Estimate', 'Internal Estimate']);
 
     // one Excel: summary, bill, estimate, order and workbook sheets
     const x = await ctx.http().get(`/orders/${o.body.id}/purchase-file.xlsx`).set(auth(viewer.token)).buffer(true).parse(binary);
@@ -252,9 +259,15 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     await wb.xlsx.load(x.body);
     expect(wb.worksheets.map((w) => w.name)).toEqual(['Summary', 'Bill items', 'Internal estimate items', 'PO-WO items', 'Workbook']);
     const sum = wb.getWorksheet('Summary')!;
-    expect(sum.getRow(2).getCell(7).value).toBe(e.body.number);
+    expect(sum.getRow(2).getCell(7).value).toBe(`${e.body.number}, ${e2.body.number}`);
     expect(wb.getWorksheet('Bill items')!.rowCount).toBe(1 + 2 + 1);
-    expect(wb.getWorksheet('Internal estimate items')!.rowCount).toBe(1 + 2 + 1);
+    expect(wb.getWorksheet('Internal estimate items')!.rowCount).toBe(1 + 2 + 2);
+
+    const rp = await ctx.http().get(`/purchase-files/export.pdf?siteId=${siteId}`).set(auth(viewer.token)).buffer(true).parse(binary);
+    expect(rp.status).toBe(200);
+    expect(rp.body.subarray(0, 4).toString()).toBe('%PDF');
+    const op = await ctx.http().get(`/orders/${o.body.id}/purchase-report.pdf`).set(auth(viewer.token)).buffer(true).parse(binary);
+    expect(op.body.subarray(0, 4).toString()).toBe('%PDF');
 
     const many = await ctx.http().get(`/purchase-files/export.xlsx?siteId=${siteId}`).set(auth(ctx.adminToken)).buffer(true).parse(binary);
     expect(many.status).toBe(200);

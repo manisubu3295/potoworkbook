@@ -9,13 +9,14 @@ import { displayDate } from '@pow/core';
 import { api, fetcher } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
+import { EstimateList, EstimateRow } from '@/components/EstimateList';
 import { Button, EmptyState, Field, Modal, Money, NumberInput, SearchSelect, Skeleton, StatusBadge, Stepper } from '@/components/ui';
 
 interface State {
   bill: { id: string; billNo: string | null; billDate: string | null; vendorName: string | null; grandTotal: string | null; status: string; orderType: 'PO' | 'WO' | null; entityId: string; siteId: string };
   site: { id: string; name: string } | null;
   order: { id: string; type: string; status: string; number: string | null } | null;
-  estimate: { id: string; number: string | null; title: string; grandTotal: string; createdAt: string } | null;
+  estimates: EstimateRow[];
   entityQuotation: { id: string; status: string; number: string | null; issuerName: string; grandTotal: string; docDate: string; pricing: { basis: string; marginPct?: number } } | null;
   vendorQuotations: { id: string; status: string; vendorName: string | null; vendorGstin: string | null; number: string | null; date: string | null; grandTotal: string | null; flags: string[] }[];
   pendingFiles: { id: string; originalName: string; progress: number }[];
@@ -42,7 +43,6 @@ export default function PurchasePage() {
   const [request, setRequest] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [making, setMaking] = useState(false);
   useEffect(() => {
     if (data && reason === null) setReason(data.noQuotationReason ?? '');
   }, [data, reason]);
@@ -61,18 +61,6 @@ export default function PurchasePage() {
       toast.ok(r.trim() ? 'Reason saved' : 'Reason removed');
     } catch (e) {
       toast.error(e);
-    }
-  };
-
-  const makeEstimate = async () => {
-    setMaking(true);
-    try {
-      const r = await api<{ id: string }>(`/purchases/${billId}/estimate`, { method: 'POST', json: {} });
-      await mutate();
-      router.push(`/estimates/${r.id}`);
-    } catch (e) {
-      toast.error(e);
-      setMaking(false);
     }
   };
 
@@ -126,33 +114,8 @@ export default function PurchasePage() {
         <h2 id="est-h" className="h-section">
           Estimate
         </h2>
-        {data.estimate ? (
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium tabular-nums">{data.estimate.number}</span>
-              <span className="block text-sm text-ink-muted">{fmt(data.estimate.createdAt)}</span>
-            </span>
-            <Money value={data.estimate.grandTotal} className="font-semibold" />
-            <div className="flex w-full gap-2 sm:w-auto">
-              <Link href={`/estimates/${data.estimate.id}`} className="btn-secondary min-h-[44px] flex-1 sm:flex-none">
-                <Pencil className="h-4 w-4" /> Open
-              </Link>
-              <a href={`/api/estimates/${data.estimate.id}/pdf`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[44px] flex-1 sm:flex-none">
-                <FileDown className="h-4 w-4" /> PDF
-              </a>
-            </div>
-          </div>
-        ) : (
-          <>
-            <p className="mt-1 text-sm text-ink-muted">Takes the items from this bill. You can change any rate or line after.</p>
-            {editable && (
-              <Button className="mt-3 w-full text-base sm:w-auto" loading={making} disabled={notChecked || !can('createDraft')} onClick={makeEstimate}>
-                <Plus className="h-4 w-4" /> Make internal estimate
-              </Button>
-            )}
-          </>
-        )}
+        <p className="mt-1 text-sm text-ink-muted">Made from the items on this bill, on your own letterhead. You can make more than one, each at its own rate.</p>
+        <EstimateList estimates={data.estimates} createUrl={`/purchases/${billId}/estimate`} canCreate={editable && can('createDraft')} disabled={notChecked} onCreated={() => mutate()} />
       </section>
 
       {/* 2. Real quotations from stores: optional */}

@@ -80,9 +80,14 @@ function Reports() {
           <h1 className="h-page">Reports</h1>
           <p className="text-sm text-ink-muted">{def.body}</p>
         </div>
-        <a href={`/api/purchase-files/export.xlsx?${new URLSearchParams(Object.entries({ fy: f.fy, from: f.from, to: f.to, districtId: f.districtId, siteId: f.siteId, type: f.type }).filter(([, v]) => v) as [string, string][]).toString()}`} className="btn-secondary min-h-[44px] w-full sm:order-last sm:w-auto" title="Bill, estimate, order and workbook, one sheet each">
+<div className="flex w-full flex-wrap gap-2 sm:order-last sm:w-auto">
+        <a href={`/api/purchase-files/export.xlsx?${new URLSearchParams(Object.entries({ fy: f.fy, from: f.from, to: f.to, districtId: f.districtId, siteId: f.siteId, type: f.type }).filter(([, v]) => v) as [string, string][]).toString()}`} className="btn-secondary min-h-[44px]" title="Bill, estimate, order and workbook, one sheet each">
           <FileSpreadsheet className="h-4 w-4" /> Everything in one Excel
         </a>
+        <a href={`/api/purchase-files/export.pdf?${new URLSearchParams(Object.entries({ fy: f.fy, from: f.from, to: f.to, districtId: f.districtId, siteId: f.siteId, type: f.type }).filter(([, v]) => v) as [string, string][]).toString()}`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]" title="Bill, estimate, order and workbook, one sheet each">
+          <FileDown className="h-4 w-4" /> Everything in one PDF
+        </a>
+        </div>
         <div className="flex gap-2">
           <a href={`/api/reports/${kind}?${qs}${qs ? '&' : ''}format=xlsx`} className="btn-secondary min-h-[44px]">
             <FileSpreadsheet className="h-4 w-4" /> Excel

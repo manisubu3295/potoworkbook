@@ -63,6 +63,9 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
           <h1 className="h-page truncate tabular-nums">{e.number}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
             <span className="chip bg-navy-50 text-navy-700">{e.label.toLowerCase().replace(/^./, (x) => x.toUpperCase())}</span>
+            <span className="chip bg-white text-ink-soft ring-1 ring-line">
+              {c.pricing?.basis === 'MARGIN' && c.pricing.marginPct ? `Bill rate ${c.pricing.marginPct > 0 ? '+' : '−'} ${Math.abs(c.pricing.marginPct)}%` : c.pricing?.basis === 'OWN' ? 'Own rates' : 'Bill rate'}
+            </span>
             {editable && <span className={clsx(save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
           </div>
         </div>

@@ -441,9 +441,9 @@ model OrderRevision {
 model Estimate {
   id          String   @id @default(cuid())
   /// the order it belongs to; set when the order is made from the bill
-  orderId     String?  @unique
+  orderId     String?
   /// the purchase (items list) it was made from, before the order exists
-  billId      String?  @unique
+  billId      String?
   number      String?
   title       String   @default("Internal Estimate")
   content     Json
@@ -452,6 +452,9 @@ model Estimate {
   /// true creation date; never editable
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([billId])
 }
 
 model Attachment {

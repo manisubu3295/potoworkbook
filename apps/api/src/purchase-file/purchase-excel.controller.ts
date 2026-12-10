@@ -9,9 +9,10 @@ import { CurrentUser } from '../common/decorators';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { assertDistrict, districtWhere } from '../common/scope';
-import { contentTotals } from '../documents/documents.service';
+import { contentTotals, DocumentsService } from '../documents/documents.service';
+import { ratesLabel } from './estimate.controller';
 import { dateRange, ReportFilter } from '../reports/reports.controller';
-import { Report, ReportColumn, reportXlsx } from '../reports/report-output';
+import { Report, ReportColumn, reportHtml, reportXlsx } from '../reports/report-output';
 
 const MAX_ORDERS = 1000;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -60,19 +61,39 @@ function itemRows(c: Content | null | undefined, lead: Record<string, unknown>) 
 @ApiTags('purchase-file')
 @Controller()
 export class PurchaseExcelController {
-  constructor(private prisma: PrismaService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private docs: DocumentsService) {}
 
   @Get('orders/:id/purchase-file.xlsx')
   async one(@CurrentUser() u: AuthUser, @Param('id') id: string, @Res() res: Response) {
+    await this.oneAs(u, id, res, 'xlsx');
+  }
+
+  /** The same tables as the Excel, as one PDF report (the full documents are in purchase-file.pdf). */
+  @Get('orders/:id/purchase-report.pdf')
+  async onePdf(@CurrentUser() u: AuthUser, @Param('id') id: string, @Res() res: Response) {
+    await this.oneAs(u, id, res, 'pdf');
+  }
+
+  private async oneAs(u: AuthUser, id: string, res: Response, format: 'xlsx' | 'pdf') {
     const o = await this.prisma.order.findUnique({ where: { id }, select: { id: true, districtId: true, number: true, seqId: true, type: true } });
     if (!o) throw fail.notFound('The order');
     assertDistrict(u, o.districtId);
     const name = (o.number ?? `DRAFT-${String(o.seqId).padStart(4, '0')}`).replace(/[^\w-]+/g, '_');
-    await this.send(u, res, { id }, `Purchase-${name}.xlsx`, [['Order', o.number ?? `DRAFT-${String(o.seqId).padStart(4, '0')}`]]);
+    await this.send(u, res, { id }, `Purchase-${name}`, [['Order', o.number ?? `DRAFT-${String(o.seqId).padStart(4, '0')}`]], format);
   }
 
   @Get('purchase-files/export.xlsx')
   async many(@CurrentUser() u: AuthUser, @Query() f: ReportFilter & { status?: string }, @Res() res: Response) {
+    await this.manyAs(u, f, res, 'xlsx');
+  }
+
+  /** Everything in one PDF report: summary, bill items, estimates, order items and workbook rows. */
+  @Get('purchase-files/export.pdf')
+  async manyPdf(@CurrentUser() u: AuthUser, @Query() f: ReportFilter & { status?: string }, @Res() res: Response) {
+    await this.manyAs(u, f, res, 'pdf');
+  }
+
+  private async manyAs(u: AuthUser, f: ReportFilter & { status?: string }, res: Response, format: 'xlsx' | 'pdf') {
     if (f.districtId) assertDistrict(u, f.districtId);
     const docDate = dateRange(f);
     const where: Prisma.OrderWhereInput = {
@@ -88,17 +109,17 @@ export class PurchaseExcelController {
     if (f.fy) filters.push(['Year', `20${f.fy}`]);
     if (f.from || f.to) filters.push(['Dates', `${f.from ?? '…'} to ${f.to ?? '…'}`]);
     if (f.siteId) filters.push(['Site', (await this.prisma.site.findUnique({ where: { id: f.siteId } }))?.name ?? '']);
-    await this.send(u, res, where, `Purchases${f.fy ? `-${f.fy}` : ''}.xlsx`, filters);
+    await this.send(u, res, where, `Purchases${f.fy ? `-${f.fy}` : ''}`, filters, format);
   }
 
-  private async send(u: AuthUser, res: Response, where: Prisma.OrderWhereInput, fileName: string, filters: [string, string][]) {
+  private async send(u: AuthUser, res: Response, where: Prisma.OrderWhereInput, fileName: string, filters: [string, string][], format: 'xlsx' | 'pdf') {
     const orders = await this.prisma.order.findMany({ where, orderBy: [{ docDate: 'asc' }, { seqId: 'asc' }], take: MAX_ORDERS + 1 });
     if (orders.length > MAX_ORDERS) throw fail.bad(`More than ${MAX_ORDERS} orders match.`, 'Pick a shorter date range or one site.');
     const ids = orders.map((o) => o.id);
     const billIds = orders.map((o) => o.billId).filter((x): x is string => !!x);
     const [bills, estimates, wb, sites, districts] = await Promise.all([
       this.prisma.bill.findMany({ where: { id: { in: billIds } } }),
-      this.prisma.estimate.findMany({ where: { OR: [{ orderId: { in: ids } }, { billId: { in: billIds } }] } }),
+      this.prisma.estimate.findMany({ where: { OR: [{ orderId: { in: ids } }, { billId: { in: billIds } }] }, orderBy: { createdAt: 'asc' } }),
       this.prisma.workbookEntry.findMany({ where: { orderId: { in: ids } }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }),
       this.prisma.site.findMany({ where: { id: { in: [...new Set(orders.map((o) => o.siteId))] } }, select: { id: true, name: true } }),
       this.prisma.district.findMany({ where: { id: { in: [...new Set(orders.map((o) => o.districtId))] } }, select: { id: true, name: true } }),
@@ -114,7 +135,7 @@ export class PurchaseExcelController {
     for (const o of orders) {
       const orderNo = o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : `DRAFT-${String(o.seqId).padStart(4, '0')}`;
       const b = o.billId ? billOf.get(o.billId) : undefined;
-      const e = estimates.find((x) => x.orderId === o.id) ?? (o.billId ? estimates.find((x) => x.billId === o.billId) : undefined);
+      const es = estimates.filter((x) => x.orderId === o.id || (!!o.billId && x.billId === o.billId));
       const bt = b?.data ? contentTotals(b.data as any) : null;
       const ot = contentTotals(o.content as any);
       const vendor = (o.content as any)?.vendor?.name ?? b?.vendorName ?? '';
@@ -126,9 +147,9 @@ export class PurchaseExcelController {
         billNo: b?.billNo ?? null,
         billDate: day(b?.billDate),
         billTotal: bt ? r2(bt.grandTotal) : num(b?.grandTotal),
-        estimateNo: e?.number ?? null,
-        estimateDate: day(e?.createdAt),
-        estimateTotal: num(e?.grandTotal),
+        estimateNo: es.map((e) => e.number).join(', ') || null,
+        estimateDate: day(es[0]?.createdAt),
+        estimateTotal: es.map((e) => `${Number(e.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })} (${ratesLabel(e.content as any)})`).join('; ') || null,
         type: o.type,
         orderNo,
         orderDate: day(o.docDate),
@@ -141,7 +162,7 @@ export class PurchaseExcelController {
         workbookTotal: wbo.length ? r2(wbo.reduce((s, r) => s + Number(r.total), 0)) : null,
       });
       if (b) billRows.push(...itemRows(b.data as Content, { orderNo, billNo: b.billNo, billDate: day(b.billDate), vendor: b.vendorName }));
-      if (e) estRows.push(...itemRows(e.content as Content, { orderNo, estimateNo: e.number, estimateDate: day(e.createdAt) }));
+      for (const e of es) estRows.push(...itemRows(e.content as Content, { orderNo, estimateNo: e.number, estimateDate: day(e.createdAt), rates: ratesLabel(e.content as any) }));
       orderRows.push(...itemRows(o.content as Content, { orderNo, type: o.type, orderDate: day(o.docDate), vendor }));
     }
     const sum = (rows: Record<string, unknown>[], k: string) => r2(rows.reduce((s, r) => s + (Number(r[k]) || 0), 0));
@@ -163,7 +184,7 @@ export class PurchaseExcelController {
             { key: 'billTotal', label: 'Bill total', type: 'money' },
             { key: 'estimateNo', label: 'Estimate no.' },
             { key: 'estimateDate', label: 'Estimate date', type: 'date' },
-            { key: 'estimateTotal', label: 'Estimate total', type: 'money' },
+            { key: 'estimateTotal', label: 'Estimate totals' },
             { key: 'type', label: 'PO / WO' },
             { key: 'orderNo', label: 'Order no.' },
             { key: 'orderDate', label: 'Order date', type: 'date' },
@@ -176,7 +197,7 @@ export class PurchaseExcelController {
             { key: 'workbookTotal', label: 'Workbook total', type: 'money' },
           ],
           rows: summary,
-          total: { site: 'Total', billTotal: sum(summary, 'billTotal'), estimateTotal: sum(summary, 'estimateTotal'), orderTaxable: sum(summary, 'orderTaxable'), orderGst: sum(summary, 'orderGst'), orderTotal: sum(summary, 'orderTotal'), workbookTotal: sum(summary, 'workbookTotal') },
+          total: { site: 'Total', billTotal: sum(summary, 'billTotal'), orderTaxable: sum(summary, 'orderTaxable'), orderGst: sum(summary, 'orderGst'), orderTotal: sum(summary, 'orderTotal'), workbookTotal: sum(summary, 'workbookTotal') },
         },
         {
           title: 'Bill items',
@@ -186,9 +207,9 @@ export class PurchaseExcelController {
         },
         {
           title: 'Internal estimate items',
-          columns: [{ key: 'orderNo', label: 'Order no.' }, { key: 'estimateNo', label: 'Estimate no.' }, { key: 'estimateDate', label: 'Estimate date', type: 'date' }, ...ITEM_COLS],
+          columns: [{ key: 'orderNo', label: 'Order no.' }, { key: 'estimateNo', label: 'Estimate no.' }, { key: 'estimateDate', label: 'Estimate date', type: 'date' }, { key: 'rates', label: 'Rates' }, ...ITEM_COLS],
           rows: estRows,
-          total: { orderNo: 'Total', amount: sum(estRows, 'amount') },
+          // several estimates of one purchase are alternatives, so their lines are not added up
         },
         {
           title: 'PO-WO items',
@@ -238,10 +259,22 @@ export class PurchaseExcelController {
         },
       ],
     };
+    await this.audit.log(u, 'EXPORT', 'Order', ids.length === 1 ? ids[0] : null, null, { format, what: 'purchase-file', orders: ids.length });
+    if (format === 'pdf') {
+      const entityId = orders[0]?.entityId ?? (await this.prisma.entity.findFirst({ where: { active: true }, orderBy: { createdAt: 'asc' } }))?.id;
+      if (!entityId) throw fail.bad('No organisation is set up.');
+      const entity = await this.prisma.entity.findUniqueOrThrow({ where: { id: entityId } });
+      const cfg = (await this.docs.templateFor(entity.id)).config;
+      const lh = await this.docs.letterhead(entity, cfg, null);
+      const pdf = await this.docs.renderPdf(reportHtml(report, lh, cfg), report.title, { landscape: true });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}.pdf"`);
+      res.send(pdf);
+      return;
+    }
     const buf = await reportXlsx(report);
-    await this.audit.log(u, 'EXPORT', 'Order', ids.length === 1 ? ids[0] : null, null, { format: 'xlsx', what: 'purchase-file', orders: ids.length });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}.xlsx"`);
     res.send(buf);
   }
 }

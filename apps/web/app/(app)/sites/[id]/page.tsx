@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { CalendarRange, ChevronLeft, ChevronRight, FilePlus2, FileSpreadsheet, Loader2, MapPin, Pencil, Upload } from 'lucide-react';
+import { CalendarRange, ChevronLeft, ChevronRight, FileDown, FilePlus2, FileSpreadsheet, Loader2, MapPin, Pencil, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
@@ -232,9 +232,14 @@ function SiteWorkspace() {
             {type === 'PO' ? 'Purchases' : 'Work'} in {fy ? `FY ${fy}` : 'all years'} <span className="font-normal text-ink-muted">({list.length + data.manualOrders.length})</span>
           </h2>
           {list.some((p) => p.order) || data.manualOrders.length ? (
-            <a href={`/api/purchase-files/export.xlsx?siteId=${s.id}&type=${type}${fy ? `&fy=${fy}` : ''}`} className="btn-ghost min-h-[40px] text-sm">
-              <FileSpreadsheet className="h-4 w-4" /> Download Excel
-            </a>
+            <span className="flex gap-1">
+              <a href={`/api/purchase-files/export.xlsx?siteId=${s.id}&type=${type}${fy ? `&fy=${fy}` : ''}`} className="btn-ghost min-h-[40px] text-sm">
+                <FileSpreadsheet className="h-4 w-4" /> Excel
+              </a>
+              <a href={`/api/purchase-files/export.pdf?siteId=${s.id}&type=${type}${fy ? `&fy=${fy}` : ''}`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[40px] text-sm">
+                <FileDown className="h-4 w-4" /> PDF
+              </a>
+            </span>
           ) : null}
         </div>
         {!list.length && !data.manualOrders.length ? (

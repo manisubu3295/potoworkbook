@@ -12,6 +12,7 @@ import { saveLabel, useAutosave } from '@/lib/autosave';
 import { loadDraft } from '@/lib/offline';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
+import { EstimateList, EstimateRow } from '@/components/EstimateList';
 import { DocEditor, totalsOf } from '@/components/doc/DocEditor';
 import { inr } from '@/components/review/model';
 import { Button, ConfirmDialog, EmptyState, Field, Modal, Skeleton, StatusBadge, Stepper } from '@/components/ui';
@@ -41,7 +42,7 @@ interface OrderResponse {
   quotations: { id: string; number: string | null; status: string; grandTotal: string }[];
   templates: { id: string; name: string; isDefault: boolean }[];
   template: { templateId: string; version: number } | null;
-  estimate: { id: string; number: string | null; title: string; grandTotal: string; createdAt: string } | null;
+  estimates: EstimateRow[];
   workbookRows: number;
   createdByName?: string;
   approvedByName?: string;
@@ -205,7 +206,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
         </p>
       )}
 
-      <PurchaseFilePanel order={order} />
+      <PurchaseFilePanel order={order} onChange={async () => reload()} />
 
       {view === 'preview' ? (
         <div className="card mt-4 overflow-hidden">
@@ -657,21 +658,8 @@ function HistoryPanel({ order }: { order: OrderResponse }) {
 }
 
 /** S8: the purchase file. Internal estimate, workbook entries and the single PDF with every document of this purchase. */
-function PurchaseFilePanel({ order }: { order: OrderResponse }) {
-  const toast = useToast();
-  const router = useRouter();
+function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange: () => Promise<unknown> }) {
   const { can } = useSession();
-  const [busy, setBusy] = useState(false);
-  const makeEstimate = async () => {
-    setBusy(true);
-    try {
-      const r = await api<{ id: string }>(`/orders/${order.id}/estimate`, { method: 'POST', json: {} });
-      router.push(`/estimates/${r.id}`);
-    } catch (e) {
-      toast.error(e);
-      setBusy(false);
-    }
-  };
   return (
     <section className="card mt-4 p-4" aria-labelledby="pf-h">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -680,45 +668,32 @@ function PurchaseFilePanel({ order }: { order: OrderResponse }) {
         </h2>
         <div className="flex flex-wrap gap-2">
           <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
-            <FileDown className="h-4 w-4" /> PDF
+            <FileDown className="h-4 w-4" /> Full PDF
+          </a>
+          <a href={`/api/orders/${order.id}/purchase-report.pdf`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]">
+            <FileDown className="h-4 w-4" /> Report PDF
           </a>
           <a href={`/api/orders/${order.id}/purchase-file.xlsx`} className="btn-secondary min-h-[44px]">
             <FileSpreadsheet className="h-4 w-4" /> Excel
           </a>
         </div>
       </div>
-      <p className="help mt-1">Bill, internal estimate, this {order.type === 'WO' ? 'work order' : 'purchase order'} and its workbook rows, together in one file.</p>
-      <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-        <li className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">Internal estimate</span>
-            <span className="block text-xs text-ink-muted">{order.estimate ? `${order.estimate.number} · ${displayDate(order.estimate.createdAt)}` : 'Not made yet'}</span>
-          </span>
-          {order.estimate ? (
-            <Link href={`/estimates/${order.estimate.id}`} className="btn-ghost min-h-[40px]">
-              Open
-            </Link>
-          ) : (
-            order.status !== 'CANCELLED' &&
-            can('createDraft') && (
-              <Button variant="ghost" className="min-h-[40px]" loading={busy} onClick={makeEstimate}>
-                <Plus className="h-4 w-4" /> Make
-              </Button>
-            )
-          )}
-        </li>
-        <li className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">Workbook entries</span>
-            <span className="block text-xs text-ink-muted">{order.workbookRows ? `${order.workbookRows} row${order.workbookRows === 1 ? '' : 's'}` : 'Added after approval'}</span>
-          </span>
-          {order.workbookRows > 0 && (
-            <Link href={`/workbook?orderId=${order.id}`} className="btn-ghost min-h-[40px]">
-              Open
-            </Link>
-          )}
-        </li>
-      </ul>
+      <p className="help mt-1">Full PDF has every document with the bill's scanned pages. Report PDF and Excel have the same tables: bill, estimates, this {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook rows.</p>
+
+      <h3 className="mt-4 text-sm font-semibold">Internal estimates</h3>
+      <EstimateList estimates={order.estimates} createUrl={`/orders/${order.id}/estimate`} canCreate={order.status !== 'CANCELLED' && can('createDraft')} onCreated={onChange} />
+
+      <div className="mt-4 flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">Workbook rows</span>
+          <span className="block text-xs text-ink-muted">{order.workbookRows ? `${order.workbookRows} row${order.workbookRows === 1 ? '' : 's'}` : 'Added after approval'}</span>
+        </span>
+        {order.workbookRows > 0 && (
+          <Link href={`/workbook?orderId=${order.id}`} className="btn-ghost min-h-[40px]">
+            Open
+          </Link>
+        )}
+      </div>
     </section>
   );
 }

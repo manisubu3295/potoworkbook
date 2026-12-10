@@ -19,6 +19,23 @@ import { NumberingService } from '../numbering/numbering.service';
  * It is numbered from the entity/district EST series when it is made. One per order.
  */
 export const INTERNAL_LABEL = 'INTERNAL, NOT A VENDOR QUOTATION';
+const MAX_PER_PURCHASE = 10;
+
+/** The percentage the user gives for an estimate: added to (or, if negative, taken off) the bill's rates. */
+function marginOf(v: unknown): number | null {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < -50 || n > 200) throw fail.bad('The percentage must be a number between -50 and 200.', 'For example 5 for bill rate + 5 %.');
+  return Math.round(n * 100) / 100 || null;
+}
+
+/** How the estimate's rates were set, printed on it and shown in lists and exports. */
+export function ratesLabel(c: { pricing?: { basis?: string; marginPct?: number | null } } | null | undefined) {
+  const p = c?.pricing?.marginPct;
+  if (c?.pricing?.basis === 'MARGIN' && p) return `Bill rate ${p > 0 ? '+' : '−'} ${Math.abs(p)}%`;
+  if (c?.pricing?.basis === 'OWN') return 'Own rates';
+  return 'Bill rate';
+}
 
 @ApiTags('estimates')
 @Controller()
@@ -46,14 +63,15 @@ export class EstimateController {
   /** Make the estimate from the checked items list, before the PO/WO. This is the usual way. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post('purchases/:billId/estimate')
-  async fromBill(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Body() body: { title?: string }) {
+  async fromBill(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Body() body: { title?: string; marginPct?: number | string | null }) {
+    const pct = marginOf(body.marginPct);
     const b = await this.prisma.bill.findUnique({ where: { id: billId } });
     if (!b || b.kind !== 'BILL') throw fail.notFound('The purchase');
     assertDistrict(u, b.districtId);
     if (b.status !== 'REVIEWED' && b.status !== 'PO_CREATED') throw fail.bad('Check the items list first.', 'Open the items, check them and save.');
-    if (await this.prisma.estimate.findUnique({ where: { billId } })) throw fail.conflict('This purchase already has an internal estimate.', 'Open it and edit it.');
+    if ((await this.prisma.estimate.count({ where: { billId } })) >= MAX_PER_PURCHASE) throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} estimates.`, 'Open one of them and change its rates instead.');
     const order = b.orderId ? await this.prisma.order.findUnique({ where: { id: b.orderId } }) : null;
-    if (order && (await this.prisma.estimate.findUnique({ where: { orderId: order.id } }))) throw fail.conflict('This order already has an internal estimate.', 'Open it and edit it.');
+    if (order?.status === 'CANCELLED') throw fail.bad('The order for this purchase is cancelled.');
     const site = await this.prisma.site.findUniqueOrThrow({ where: { id: b.siteId } });
     const d = (b.data ?? {}) as any;
     const lines = copyLines(d.lines ?? []).map((l: any, i: number) => ({ ...l, amountOverride: d.lines?.[i]?.amountOverride }));
@@ -63,21 +81,22 @@ export class EstimateController {
       supplyType: d.supplyType,
       overrides: Object.fromEntries(Object.entries(d.overrides ?? {}).filter(([k]) => !k.startsWith('lines.'))) as any,
       roundToRupee: d.roundToRupee !== false,
-    });
+    }, null, pct);
     return this.save(u, content, { entityId: b.entityId, districtId: b.districtId, billId, orderId: order?.id ?? null });
   }
 
   /** For an order made without an items list. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post('orders/:orderId/estimate')
-  async create(@CurrentUser() u: AuthUser, @Param('orderId') orderId: string, @Body() body: { title?: string }) {
+  async create(@CurrentUser() u: AuthUser, @Param('orderId') orderId: string, @Body() body: { title?: string; marginPct?: number | string | null }) {
+    const pct = marginOf(body.marginPct);
     const o = await this.order(u, orderId);
     if (o.status === 'CANCELLED') throw fail.bad('This order is cancelled.');
-    if (await this.prisma.estimate.findUnique({ where: { orderId } })) throw fail.conflict('This order already has an internal estimate.', 'Open it and edit it.');
-    if (o.billId && (await this.prisma.estimate.findUnique({ where: { billId: o.billId } }))) throw fail.conflict('This purchase already has an internal estimate.', 'Open it and edit it.');
+    if ((await this.prisma.estimate.count({ where: { OR: [{ orderId }, ...(o.billId ? [{ billId: o.billId }] : [])] } })) >= MAX_PER_PURCHASE)
+      throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} estimates.`, 'Open one of them and change its rates instead.');
     const site = await this.prisma.site.findUniqueOrThrow({ where: { id: o.siteId } });
     const c = o.content as unknown as OrderContent;
-    const content = estimateContent(site, body.title, { lines: (c.lines ?? []).map((l) => ({ ...l })), charges: c.charges ?? [], supplyType: c.supplyType, overrides: c.overrides, roundToRupee: c.roundToRupee }, c.subject ?? null);
+    const content = estimateContent(site, body.title, { lines: (c.lines ?? []).map((l) => ({ ...l })), charges: c.charges ?? [], supplyType: c.supplyType, overrides: c.overrides, roundToRupee: c.roundToRupee }, c.subject ?? null, pct);
     return this.save(u, content, { entityId: o.entityId, districtId: o.districtId, billId: o.billId, orderId });
   }
 
@@ -173,6 +192,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     refs: [
       ['Site', c.siteName || site.name],
       ['District', district.name],
+      ['Rates', ratesLabel(c)],
       ...(orderNo ? ([[`${o!.type} no.`, orderNo]] as [string, string][]) : []),
     ],
     party: { label: 'For', name: c.to?.name ?? site.name, address: c.to?.address },
@@ -197,16 +217,29 @@ function estimateContent(
   title: string | undefined,
   from: Pick<EntityQuotationContent, 'lines' | 'charges' | 'supplyType' | 'overrides' | 'roundToRupee'>,
   subject: string | null = null,
+  pct: number | null = null,
 ): EntityQuotationContent {
+  const f = pct ? 1 + pct / 100 : 1;
+  const r2 = (n: number) => Math.round(n * f * 100) / 100;
+  const lines = (from.lines ?? []).map((l) => ({
+    ...l,
+    rate: l.rate != null ? r2(l.rate) : l.rate,
+    // lump-sum line (no rate): the amount moves by the same percentage
+    amount: l.rate == null && l.amount != null ? r2(l.amount) : l.amount,
+    amountOverride: l.amountOverride && l.amountOverride.value != null && pct ? { ...l.amountOverride, value: r2(l.amountOverride.value) } : l.amountOverride,
+  }));
   return {
     title: title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'INTERNAL ESTIMATE',
     to: { name: `${site.name} (site)`, address: site.address },
     subject,
     siteName: site.name,
     ...from,
+    lines,
+    // totals are worked out again from the new rates
+    overrides: pct ? {} : from.overrides,
     terms: [],
     notes: null,
     signatory: { label: 'Prepared by', name: null, designation: null },
-    pricing: { basis: 'BILL_RATE' },
+    pricing: pct ? { basis: 'MARGIN', marginPct: pct } : { basis: 'BILL_RATE' },
   };
 }

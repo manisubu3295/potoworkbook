@@ -7,7 +7,7 @@ import { contentTotals, DocumentsService } from '../documents/documents.service'
 import { PipelineService } from '../extraction/pipeline.service';
 import { buildComparison } from '../quotations/comparison';
 import { StorageService } from '../storage/storage.service';
-import { estimateHtml } from './estimate.controller';
+import { estimateHtml, ratesLabel } from './estimate.controller';
 import { ContentsEntry, coverHtml, noQuotationHtml, originalPagesHtml, originalUnavailableHtml, requestsHtml, reviewedDataHtml, workbookHtml } from './render-file';
 
 interface Section {
@@ -65,12 +65,12 @@ export class PurchaseFileService {
 
   async build(orderId: string): Promise<{ pdf: Buffer; fileName: string; sections: { title: string; page: number }[] }> {
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
-    const [entity, district, site, bill, estimate] = await Promise.all([
+    const [entity, district, site, bill, estimates] = await Promise.all([
       this.prisma.entity.findUniqueOrThrow({ where: { id: o.entityId } }),
       this.prisma.district.findUniqueOrThrow({ where: { id: o.districtId } }),
       this.prisma.site.findUniqueOrThrow({ where: { id: o.siteId } }),
       o.billId ? this.prisma.bill.findUnique({ where: { id: o.billId }, include: { file: true } }) : null,
-      this.prisma.estimate.findUnique({ where: { orderId } }),
+      this.prisma.estimate.findMany({ where: { OR: [{ orderId }, ...(o.billId ? [{ billId: o.billId }] : [])] }, orderBy: { createdAt: 'asc' } }),
     ]);
     const cfg = (await this.docs.templateFor(o.entityId)).config;
     const lh = await this.docs.letterhead(entity, cfg, district);
@@ -80,9 +80,9 @@ export class PurchaseFileService {
     const sections: Section[] = [];
 
     // 1. Internal Estimate
-    if (estimate) {
+    for (const estimate of estimates) {
       const h = await estimateHtml(this.prisma, this.docs, estimate.id);
-      sections.push({ title: 'Internal Estimate', detail: estimate.number ?? '', date: estimate.createdAt, pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
+      sections.push({ title: 'Internal Estimate', detail: `${estimate.number ?? ''} · ${ratesLabel(estimate.content as any)}`, date: estimate.createdAt, pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
     }
 
     // 2. Quotations

@@ -14,6 +14,7 @@ import {
   uniformMarkup,
 } from '@pow/core';
 import type { Response } from 'express';
+import { ratesLabel } from '../purchase-file/estimate.controller';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser, isAdmin } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
@@ -50,14 +51,14 @@ export class QuotationsController {
   @Get('purchases/:billId/quotations')
   async state(@CurrentUser() u: AuthUser, @Param('billId') billId: string) {
     const b = await this.purchaseBill(u, billId);
-    const [entityQ, vendorQ, requests, entities, site, order, estimate] = await Promise.all([
+    const [entityQ, vendorQ, requests, entities, site, order, estimateRows] = await Promise.all([
       this.prisma.quotation.findUnique({ where: { billId } }),
       this.prisma.bill.findMany({ where: { forBillId: billId, kind: 'QUOTATION' }, orderBy: { createdAt: 'asc' } }),
       this.prisma.quotationRequest.findMany({ where: { billId }, orderBy: { createdAt: 'desc' } }),
       this.prisma.entity.findMany({ where: { active: true }, select: { id: true, name: true, shortCode: true, gstin: true } }),
       this.prisma.site.findUnique({ where: { id: b.siteId }, select: { id: true, name: true } }),
       b.orderId ? this.prisma.order.findUnique({ where: { id: b.orderId }, select: { id: true, type: true, status: true, number: true, seqId: true } }) : null,
-      this.prisma.estimate.findUnique({ where: { billId }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true } }),
+      this.prisma.estimate.findMany({ where: { billId }, orderBy: { createdAt: 'asc' }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true, content: true } }),
     ]);
     const pendingFiles = await this.prisma.sourceFile.findMany({ where: { forBillId: billId, status: { in: ['UPLOADED', 'EXTRACTING'] } }, select: { id: true, originalName: true, progress: true } });
     const reviewedVendor = vendorQ.filter((q) => q.status === 'REVIEWED' || q.status === 'PO_CREATED').length;
@@ -66,7 +67,7 @@ export class QuotationsController {
       bill: { id: b.id, billNo: b.billNo, billDate: b.billDate, vendorName: b.vendorName, grandTotal: b.grandTotal, status: b.status, orderType: b.orderType, entityId: b.entityId, siteId: b.siteId },
       site,
       order,
-      estimate,
+      estimates: estimateRows.map(({ content, ...x }) => ({ ...x, rates: ratesLabel(content as any) })),
       entityQuotation: entityQ && {
         id: entityQ.id,
         status: entityQ.status,
@@ -92,10 +93,10 @@ export class QuotationsController {
       noQuotationReason: b.noQuotationReason,
       issuerOptions: entities.filter((e) => e.id !== b.entityId),
       gate: {
-        ok: quotationGateOk({ vendorQuotations: reviewedVendor, entityQuotations: issuedEntity, internalEstimates: estimate ? 1 : 0, noQuotationReason: b.noQuotationReason }),
+        ok: quotationGateOk({ vendorQuotations: reviewedVendor, entityQuotations: issuedEntity, internalEstimates: estimateRows.length, noQuotationReason: b.noQuotationReason }),
         vendorQuotations: reviewedVendor,
         entityQuotations: issuedEntity,
-        internalEstimates: estimate ? 1 : 0,
+        internalEstimates: estimateRows.length,
       },
       comparisonAvailable: reviewedVendor + issuedEntity >= 2,
     };
