@@ -35,6 +35,7 @@ export default function PurchasePage() {
   const toast = useToast();
   const { can } = useSession();
   const { data, error, mutate } = useSWR<State>(`/purchases/${billId}/quotations`, fetcher, {
+    revalidateOnMount: true,
     refreshInterval: (d) => (d?.pendingFiles.length || d?.vendorQuotations.some((q) => q.status === 'EXTRACTING' || q.status === 'UPLOADED') ? 4000 : 0),
   });
   const [own, setOwn] = useState(false);
@@ -67,6 +68,7 @@ export default function PurchasePage() {
     setMaking(true);
     try {
       const r = await api<{ id: string }>(`/purchases/${billId}/estimate`, { method: 'POST', json: {} });
+      await mutate();
       router.push(`/estimates/${r.id}`);
     } catch (e) {
       toast.error(e);

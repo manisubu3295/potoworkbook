@@ -373,14 +373,23 @@ function Reading({ fileIds, onMore, backTo }: { fileIds: string[]; onMore: () =>
   const all = fileIds.map((id) => states[id]);
   const done = all.every((f) => f && (f.status === 'DONE' || f.status === 'FAILED'));
   const bills = all.flatMap((f) => f?.bills ?? []);
-  const slow = !done && Date.now() - startedAt > 60_000 && all.every((f) => !f || f.progress === 0);
+  const waited = !done && Date.now() - startedAt > 60_000;
+  // not picked up at all: the reader (worker) is busy or not running
+  const notStarted = waited && all.every((f) => !f || f.status === 'UPLOADED');
+  // picked up but still early: a scanned PDF with many pages takes a few minutes
+  const longRead = waited && !notStarted;
   return (
     <div className="mx-auto max-w-2xl">
       <Stepper step={done ? 1 : 0} />
-      <PageHeader title={done ? 'Bills are ready to check' : 'Reading your bill…'} subtitle={done ? 'Open each bill, check the highlighted fields and save.' : 'This takes under a minute for most bills. You can leave this screen; you will get a notification.'} />
-      {slow && (
+      <PageHeader title={done ? 'Bills are ready to check' : 'Reading your bill…'} subtitle={done ? 'Open each bill, check the marked fields and save.' : 'Usually under a minute. You can leave this screen.'} />
+      {notStarted && (
         <p className="mb-3 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">
-          Reading has not started yet. The bill is saved; it will be read as soon as the reader is free. You can leave this screen. If this keeps happening, tell your admin (Settings › Bill reading shows the reader status).
+          Waiting for the reader. Your bill is saved and will be read when it is free. You can leave this screen. If it is still waiting after 10 minutes, tell your admin.
+        </p>
+      )}
+      {longRead && (
+        <p className="mb-3 rounded-lg border border-line bg-navy-50/60 px-3 py-2 text-sm">
+          Still reading. Scanned bills with many pages take a few minutes. You can leave this screen; we will tell you when it is done.
         </p>
       )}
       <ul className="card divide-y divide-line">
