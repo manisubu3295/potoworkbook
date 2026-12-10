@@ -10,7 +10,7 @@ import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { assertDistrict, districtWhere } from '../common/scope';
 import { contentTotals, DocumentsService } from '../documents/documents.service';
-import { ratesLabel } from './estimate.controller';
+import { estimateDateOf, ratesLabel } from './estimate.controller';
 import { dateRange, ReportFilter } from '../reports/reports.controller';
 import { Report, ReportColumn, reportHtml, reportXlsx } from '../reports/report-output';
 
@@ -148,7 +148,7 @@ export class PurchaseExcelController {
         billDate: day(b?.billDate),
         billTotal: bt ? r2(bt.grandTotal) : num(b?.grandTotal),
         estimateNo: es.map((e) => e.number).join(', ') || null,
-        estimateDate: day(es[0]?.createdAt),
+        estimateDate: es[0] ? estimateDateOf(es[0]).split('-').reverse().join('-') : '',
         estimateTotal: es.map((e) => `${Number(e.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })} (${ratesLabel(e.content as any)})`).join('; ') || null,
         type: o.type,
         orderNo,
@@ -162,7 +162,7 @@ export class PurchaseExcelController {
         workbookTotal: wbo.length ? r2(wbo.reduce((s, r) => s + Number(r.total), 0)) : null,
       });
       if (b) billRows.push(...itemRows(b.data as Content, { orderNo, billNo: b.billNo, billDate: day(b.billDate), vendor: b.vendorName }));
-      for (const e of es) estRows.push(...itemRows(e.content as Content, { orderNo, estimateNo: e.number, estimateDate: day(e.createdAt), rates: ratesLabel(e.content as any) }));
+      for (const e of es) estRows.push(...itemRows(e.content as Content, { orderNo, estimateNo: e.number, estimateDate: estimateDateOf(e).split('-').reverse().join('-'), rates: ratesLabel(e.content as any) }));
       orderRows.push(...itemRows(o.content as Content, { orderNo, type: o.type, orderDate: day(o.docDate), vendor }));
     }
     const sum = (rows: Record<string, unknown>[], k: string) => r2(rows.reduce((s, r) => s + (Number(r[k]) || 0), 0));

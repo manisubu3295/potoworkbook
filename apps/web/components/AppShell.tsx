@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import {
   Bell,
   BookOpenCheck,
+  Boxes,
   Camera,
   CheckSquare,
   FileText,
@@ -56,6 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     { href: '/orders', label: t('orders'), icon: FileText, show: true },
     { href: '/approvals', label: t('approvals'), icon: CheckSquare, show: can('approve') },
     { href: '/workbook', label: t('workbook'), icon: BookOpenCheck, show: true },
+    { href: '/stock', label: t('stock'), icon: Boxes, show: true },
     { href: '/reports', label: t('reports'), icon: BarChart3, show: true },
     { href: '/settings', label: t('settings'), icon: Settings, show: true },
   ].filter((n) => n.show);

@@ -54,6 +54,9 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   await page.getByRole('link', { name: /Upload bill for a Purchase Order/ }).click();
   await page.setInputFiles('input[type=file]:not([capture])', BILL);
   await page.getByRole('button', { name: /Upload and read/ }).click();
+  // the same synthetic bill is uploaded on every run: the app spots it and asks first
+  const again = page.getByRole('button', { name: 'Upload again anyway' });
+  if (await again.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false)) await again.click();
   await page.waitForURL(/\/bills\/[^/]+$/, { timeout: 4 * 60_000 });
   await expect(page.getByText(/Grand total/).first()).toBeVisible();
 
@@ -61,8 +64,8 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   const acceptPrinted = page.getByRole('button', { name: /Use printed|Accept printed/ });
   if (await acceptPrinted.isVisible({ timeout: 1000 }).catch(() => false)) await acceptPrinted.click();
   await page.getByRole('button', { name: /save bill/i }).click();
-  await page.waitForSelector('text=/Bill checked|Possible duplicate bill/');
-  const different = page.getByRole('dialog').getByRole('button', { name: /different bill/i });
+  await page.waitForSelector('text=/Bill checked|This bill is already in the app/');
+  const different = page.getByRole('dialog').getByRole('button', { name: /Save this one too/i });
   if (await different.isVisible().catch(() => false)) await different.click();
   await page.getByRole('link', { name: 'Next: estimate' }).click();
 

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { computeTotals, ExtractedBill, inferSupplyType, validateExtraction } from '@pow/core';
+import { combineBills, computeTotals, ExtractedBill, groupByStore, inferSupplyType, validateExtraction } from '@pow/core';
 import { PrismaService } from '../common/prisma.service';
 import { SettingsService, ExtractionSettings } from '../masters/settings.service';
 import { NotificationsService } from '../notifications/notifications';
@@ -10,6 +10,7 @@ import { ExtractorClient } from './extractor.client';
 import { applyHints, hintsForPrompt, vendorKeyOf, VendorHints } from './hints';
 import { AnalyzeResult, parseDocument, RuleBill } from './rules';
 
+type Read = { bill: ExtractedBill; gate: ReturnType<typeof validateExtraction> | null; path: 'RULES' | 'OCR' | 'AI' | 'MANUAL'; detail: object };
 type Candidate = { bill: ExtractedBill & { docKind?: string }; gate: ReturnType<typeof validateExtraction>; path: 'RULES' | 'OCR' | 'AI' | 'MANUAL' };
 
 const score = (c: Candidate) => (c.gate.ok ? 1000 : 0) - c.gate.missing.length * 10 - c.gate.problems.length - c.gate.lineMismatches.length;
@@ -64,12 +65,14 @@ export class PipelineService {
         const ruleBills = analysis.pages.some((p) => p.words.length) ? parseDocument(analysis) : [];
         const groups: RuleBill[] = ruleBills.length ? ruleBills : [{ ...emptyBill(range(analysis.pages.length)), docKind: 'BILL', source: 'ocr' } as RuleBill];
         let i = 0;
+        const reads: Read[] = [];
         for (const rb of groups) {
-          const id = await this.extractOne(file, buf, rb, analysis, settings, Date.now() - t0);
-          created.push(id);
+          reads.push(await this.readOne(file, buf, rb, analysis, settings, Date.now() - t0));
           i++;
           await this.prisma.sourceFile.update({ where: { id: fileId }, data: { progress: 40 + Math.round((55 * i) / groups.length) } });
         }
+        // bills of one store in one file become one purchase (every line kept, tagged with its bill number)
+        for (const g of groupByStore(reads, (r) => r.bill)) created.push(await this.saveCombined(file, g, settings));
       }
       await this.prisma.sourceFile.update({ where: { id: fileId }, data: { status: 'DONE', progress: 100 } });
       await this.notifications.notify(
@@ -90,7 +93,7 @@ export class PipelineService {
     }
   }
 
-  private async extractOne(file: any, buf: Buffer, rb: RuleBill, analysis: AnalyzeResult, s: ExtractionSettings, rulesMs: number): Promise<string> {
+  private async readOne(file: any, buf: Buffer, rb: RuleBill, analysis: AnalyzeResult, s: ExtractionSettings, rulesMs: number): Promise<Read> {
     const supply = await this.supplyStateCode(file.siteId);
     const hints = await this.vendorHints(rb);
     const applied = applyHints(rb, hints);
@@ -128,11 +131,33 @@ export class PipelineService {
     candidates.sort((a, b) => score(b) - score(a));
     const best = candidates[0];
     if (!best) {
-      return this.createBill(file, { ...emptyBill(rb.pages), header: { ...emptyBill([]).header, ...rb.header } }, null, 'MANUAL', { reason: 'nothing read' }, s);
+      return { bill: { ...emptyBill(rb.pages), header: { ...emptyBill([]).header, ...rb.header } }, gate: null, path: 'MANUAL', detail: { reason: 'nothing read' } };
     }
     // gate failed everywhere: the bill opens as a manual-entry form prefilled with the best read
     const path = best.gate.ok ? best.path : 'MANUAL';
-    return this.createBill(file, best.bill, best.gate, path, { readBy: best.path, candidates: candidates.map((c) => ({ path: c.path, ok: c.gate.ok })) }, s);
+    return { bill: best.bill, gate: best.gate, path, detail: { readBy: best.path, candidates: candidates.map((c) => ({ path: c.path, ok: c.gate.ok })) } };
+  }
+
+  /** One store's bills from one file, saved as one purchase. */
+  private async saveCombined(file: any, reads: Read[], s: ExtractionSettings): Promise<string> {
+    if (reads.length === 1) {
+      const r = reads[0];
+      return this.createBill(file, r.bill, r.gate, r.path, r.detail, s);
+    }
+    const bill = combineBills(reads.map((r) => ({ ...r.bill, path: r.path })));
+    const supply = await this.supplyStateCode(file.siteId);
+    // each bill rounds to the rupee on its own, so the combined check allows that much per bill
+    const gate = validateExtraction(bill, { tolerance: s.tolerance * reads.length, supplyStateCode: supply });
+    reads.forEach((r, i) => {
+      if (r.gate && !r.gate.ok) {
+        gate.ok = false;
+        const no = r.bill.header?.billNo ?? `bill ${i + 1}`;
+        for (const m of r.gate.missing) gate.problems.push(`${no}: ${m} not found`);
+      }
+      if (!r.gate) gate.ok = false;
+    });
+    const path = gate.ok ? (bill.path ?? 'RULES') : 'MANUAL';
+    return this.createBill(file, bill, gate, path as Read['path'], { combined: reads.length, parts: reads.map((r) => ({ path: r.path, ok: !!r.gate?.ok, detail: r.detail })) }, s);
   }
 
   private async runAi(file: any, buf: Buffer, pages: number[], hints: string | null) {
@@ -236,7 +261,9 @@ export class PipelineService {
         createdById: file.uploadedById,
       },
     });
-    await this.prisma.extractionLog.updateMany({ where: { fileId: file.id, billId: null }, data: { billId: row.id } });
+    // attach this purchase's reading log (by its pages, so another store's bills in the same file keep theirs)
+    const pageFilter = (bill.pages ?? []).map((pg) => ({ detail: { path: ['pages'], array_contains: [pg] } }));
+    await this.prisma.extractionLog.updateMany({ where: { fileId: file.id, billId: null, ...(pageFilter.length ? { OR: pageFilter } : {}) }, data: { billId: row.id } });
     if (path === 'MANUAL') {
       await this.prisma.extractionLog.create({ data: { fileId: file.id, billId: row.id, path: 'MANUAL', success: false, durationMs: 0, detail: detail as any } });
     }

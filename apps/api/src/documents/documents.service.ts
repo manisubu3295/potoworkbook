@@ -7,6 +7,7 @@ import { StorageService } from '../storage/storage.service';
 import { DEFAULT_TEMPLATE_CONFIG, TemplateConfig } from '../templates/default-template';
 import { PdfService } from './pdf.service';
 import { Letterhead, renderDocumentHtml, RenderDoc } from './render';
+import { renderPoClassicHtml } from './render-po';
 
 type Content = Pick<OrderContent, 'lines' | 'charges' | 'supplyType' | 'overrides' | 'amountInWords' | 'roundToRupee'>;
 
@@ -132,7 +133,7 @@ export class DocumentsService {
       template: cfg,
     };
     const num = o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : ref;
-    return { html: renderDocumentHtml(doc), fileName: `${o.type}-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `${o.type} ${num}`, paper: cfg.paper };
+    return { html: renderPoClassicHtml({ ...doc, indentNo: c.indentNo }), fileName: `${o.type}-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `${o.type} ${num}`, paper: cfg.paper };
   }
 
   async orderPdf(orderId: string) {

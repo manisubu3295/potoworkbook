@@ -92,13 +92,20 @@ describe('extraction pipeline', () => {
     expect(n.body.count).toBeGreaterThan(0);
   });
 
-  it('splits a multi-bill PDF into separate bills and merges multi-page bills', async () => {
+  it('combines the bills of one store in a PDF into one purchase, keeping every bill (multi-page bills merged)', async () => {
     if (!extractorUp) return;
     const r = await upload(staff.token, 'hardware_multi.pdf');
     await drain();
     const f = await ctx.http().get(`/files/${r.body.files[0].id}`).set(auth(staff.token));
-    expect(f.body.bills).toHaveLength(6);
-    expect(f.body.bills.map((b: any) => b.pages.length).sort()).toEqual([1, 1, 1, 1, 2, 2]);
+    expect(f.body.bills).toHaveLength(1);
+    const b = await ctx.http().get(`/bills/${f.body.bills[0].id}`).set(auth(staff.token));
+    const parts = b.body.data.parts as { billNo: string; pages: number[] }[];
+    expect(parts).toHaveLength(6);
+    expect(parts.map((p) => p.pages.length).sort()).toEqual([1, 1, 1, 1, 2, 2]);
+    expect(b.body.data.pages).toHaveLength(8);
+    // every line remembers the bill it came from
+    expect(b.body.data.lines.every((l: any) => parts.some((p) => p.billNo === l.billRef))).toBe(true);
+    expect(b.body.billNo.split(', ')).toHaveLength(6);
   }, 300_000);
 
   it('serves page images for the review screen', async () => {
@@ -169,7 +176,8 @@ describe('extraction pipeline', () => {
     const data = b.body.data;
     const dup = await ctx.http().post(`/bills/${id}/review`).set(auth(staff.token)).send({ data });
     expect(dup.status).toBe(409);
-    expect(dup.body.fix).toMatch(/confirm/);
+    expect(dup.body.duplicateOf.id).toBe(billId);
+    expect(dup.body.fix).toMatch(/save this one too/);
     const forced = await ctx.http().post(`/bills/${id}/review`).set(auth(staff.token)).send({ confirmDuplicate: true });
     expect(forced.status).toBe(201);
   });

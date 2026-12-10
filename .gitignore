@@ -24,3 +24,7 @@ fixtures/analyzed/* *
 infra/.env.production
 infra/.env.staging
 infra/backups/
+
+# client samples (real names, phone numbers): kept on this machine only
+fixtures/sample_po.jpeg
+fixtures/logo.jpeg

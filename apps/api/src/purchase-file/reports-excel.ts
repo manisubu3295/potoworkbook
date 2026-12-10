@@ -3,7 +3,7 @@ import type { Worksheet } from 'exceljs';
 import { PrismaService } from '../common/prisma.service';
 import { contentTotals, DocumentsService } from '../documents/documents.service';
 import { Letterhead } from '../documents/render';
-import { INTERNAL_LABEL, ratesLabel } from './estimate.controller';
+import { estimateDateOf, INTERNAL_LABEL, ratesLabel } from './estimate.controller';
 
 /**
  * The four reports of one purchase as one Excel file, one sheet each, laid out like the printed documents:
@@ -188,7 +188,7 @@ export async function purchaseReportsXlsx(prisma: PrismaService, docs: Documents
     refs(
       ws,
       [['For', [c.to?.name, c.to?.address].filter(Boolean).join(', ')], ['Subject', c.subject ?? ''], ...(c.referenceText || c.referenceDate ? ([['Reference', `${c.referenceText ?? ''}${c.referenceDate ? ` dated ${displayDate(c.referenceDate)}` : ''}`]] as [string, string][]) : [])],
-      [['Estimate no.', e.number ?? ''], ['Date', displayDate(e.createdAt)], ['Site', c.siteName || site.name], ['District', district.name], ['Rates', ratesLabel(c)], [`${o.type} no.`, orderNo]],
+      [['Estimate no.', e.number ?? ''], ['Date', displayDate(estimateDateOf(e))], ['Site', c.siteName || site.name], ['District', district.name], ['Rates', ratesLabel(c)], [`${o.type} no.`, orderNo]],
       COLS,
     );
     itemTable(ws, c);

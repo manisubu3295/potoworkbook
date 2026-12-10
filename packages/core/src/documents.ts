@@ -58,6 +58,8 @@ export interface EntityQuotationContent {
   /** Recipient block (the entity that will issue the PO/WO); editable text */
   to: { name: string; address?: string | null; gstin?: string | null };
   subject?: string | null;
+  /** Printed date of an internal estimate when moved later than the day it was made (never earlier) */
+  estimateDate?: string | null;
   referenceText?: string | null;
   referenceDate?: string | null;
   siteName?: string | null;
@@ -96,6 +98,7 @@ export function copyLines(lines: DocLine[]): (DocLine & { id: string })[] {
     period: l.period ?? null,
     indentNo: l.indentNo ?? null,
     remarks: l.remarks ?? null,
+    billRef: l.billRef ?? null,
   }));
 }
 

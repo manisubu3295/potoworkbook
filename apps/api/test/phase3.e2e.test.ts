@@ -159,6 +159,38 @@ describe('workbook', () => {
   });
 });
 
+describe('stock register', () => {
+  it('shows received items, issues within the balance, cancels with a reason, exports', async () => {
+    const st = await ctx.http().get(`/stock?siteId=${siteId}`).set(auth(viewer.token));
+    expect(st.status).toBe(200);
+    const cement = st.body.rows.find((r: any) => /cement/i.test(r.item));
+    expect(cement.received).toBeGreaterThan(0);
+    expect(cement.closing).toBe(cement.received);
+    // viewers cannot issue; nobody can issue more than the balance
+    expect((await ctx.http().post('/stock/issues').set(auth(viewer.token)).send({ siteId, lines: [{ key: cement.key, qty: 1 }] })).status).toBe(403);
+    const over = await ctx.http().post('/stock/issues').set(auth(staff.token)).send({ siteId, lines: [{ key: cement.key, qty: cement.closing + 1 }] });
+    expect(over.status).toBe(400);
+    const ok = await ctx.http().post('/stock/issues').set(auth(staff.token)).send({ siteId, issuedTo: 'Mason team', purpose: 'Block A', lines: [{ key: cement.key, qty: 10 }] });
+    expect(ok.status).toBe(201);
+    const after = (await ctx.http().get(`/stock?siteId=${siteId}`).set(auth(viewer.token))).body.rows.find((r: any) => r.key === cement.key);
+    expect(after.issued).toBe(10);
+    expect(after.closing).toBe(cement.received - 10);
+    const mv = await ctx.http().get(`/stock/movements?siteId=${siteId}&key=${encodeURIComponent(cement.key)}`).set(auth(viewer.token));
+    expect(mv.body.moves[0].kind).toBe('OUT');
+    expect(mv.body.balance).toBe(cement.received - 10);
+    // a wrong entry is cancelled (kept, not deleted) and the balance comes back
+    expect((await ctx.http().post(`/stock/issues/${ok.body.ids[0]}/cancel`).set(auth(staff.token)).send({ reason: '' })).status).toBe(400);
+    expect((await ctx.http().post(`/stock/issues/${ok.body.ids[0]}/cancel`).set(auth(staff.token)).send({ reason: 'wrong quantity' })).status).toBe(201);
+    const back = (await ctx.http().get(`/stock?siteId=${siteId}`).set(auth(viewer.token))).body.rows.find((r: any) => r.key === cement.key);
+    expect(back.closing).toBe(cement.received);
+    expect(await ctx.prisma.stockIssue.count({ where: { siteId } })).toBe(1);
+    const x = await ctx.http().get(`/stock/export.xlsx?siteId=${siteId}`).set(auth(viewer.token));
+    expect(x.status).toBe(200);
+    const other = await makeUser(ctx, 'STAFF', ['KK']);
+    expect((await ctx.http().get(`/stock?siteId=${siteId}`).set(auth(other.token))).status).toBe(403);
+  });
+});
+
 describe('purchase file PDF', () => {
   it('holds cover, estimate, quotations, comparison, PO, bill and workbook, in that order', async () => {
     const r = await ctx.http().get(`/orders/${orderId}/purchase-file.pdf`).set(auth(viewer.token)).buffer(true).parse(binary);

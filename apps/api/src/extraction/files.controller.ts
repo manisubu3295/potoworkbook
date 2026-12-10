@@ -111,6 +111,20 @@ export class FilesController {
     return { files: out };
   }
 
+  /** Before uploading: was this exact file (same SHA-256) uploaded already? Only files in the user's districts. */
+  @Get('check')
+  async check(@CurrentUser() u: AuthUser, @Query('sha256') hashes: string) {
+    const list = String(hashes ?? '').toLowerCase().split(',').filter((h) => /^[0-9a-f]{64}$/.test(h)).slice(0, 20);
+    if (!list.length) return { found: [] };
+    const files = await this.prisma.sourceFile.findMany({
+      where: { sha256: { in: list }, ...(u.role === 'SUPER_ADMIN' ? {} : { districtId: { in: u.districtIds } }) },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, sha256: true, originalName: true, createdAt: true, kind: true, bills: { select: { id: true, billNo: true, status: true }, orderBy: { createdAt: 'asc' } } },
+    });
+    const seen = new Set<string>();
+    return { found: files.filter((f) => !seen.has(f.sha256) && seen.add(f.sha256)) };
+  }
+
   @Get(':id')
   async get(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     const f = await this.prisma.sourceFile.findUnique({

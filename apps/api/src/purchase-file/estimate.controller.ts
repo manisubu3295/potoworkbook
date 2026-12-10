@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Put, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { copyLines, EntityQuotationContent, OrderContent } from '@pow/core';
+import { copyLines, displayDate, EntityQuotationContent, OrderContent, toLocalIso } from '@pow/core';
 import type { Response } from 'express';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser, isAdmin } from '../common/auth-user';
@@ -30,6 +30,16 @@ function marginOf(v: unknown): number | null {
 }
 
 /** How the estimate's rates were set, printed on it and shown in lists and exports. */
+/**
+ * The estimate's printed date: the day it was made, or a later day the user chose. Never earlier than the
+ * day it was made (integrity rule, section 9); an earlier date belongs in the reference line.
+ */
+export function estimateDateOf(e: { createdAt: Date; content: unknown }): string {
+  const made = toLocalIso(e.createdAt);
+  const chosen = (e.content as any)?.estimateDate;
+  return typeof chosen === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(chosen) && chosen >= made ? chosen : made;
+}
+
 export function ratesLabel(c: { pricing?: { basis?: string; marginPct?: number | null } } | null | undefined) {
   const p = c?.pricing?.marginPct;
   if (c?.pricing?.basis === 'MARGIN' && p) return `Bill rate ${p > 0 ? '+' : '−'} ${Math.abs(p)}%`;
@@ -138,7 +148,14 @@ export class EstimateController {
     const { e, o } = await this.load(u, id);
     if (!this.editable(u, o?.status ?? null)) throw fail.forbidden('This estimate can no longer be edited.');
     const prev = e.content as unknown as EntityQuotationContent;
-    const content = sanitizeQuotationContent(body.content, prev);
+    const content = sanitizeQuotationContent(body.content, prev) as EntityQuotationContent & { estimateDate?: string | null };
+    const made = toLocalIso(e.createdAt);
+    const asked = body.content?.estimateDate !== undefined ? body.content.estimateDate : (prev as any).estimateDate;
+    if (asked != null && asked !== '') {
+      if (typeof asked !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(asked) || isNaN(+new Date(asked))) throw fail.bad('The estimate date is not a valid date.');
+      if (asked < made) throw fail.bad(`The estimate date cannot be before ${displayDate(made)}, the day it was made.`, 'For an earlier date, fill in the reference line and reference date instead.');
+      content.estimateDate = asked === made ? null : asked;
+    } else content.estimateDate = null;
     const totals = contentTotals(content);
     const updated = await this.prisma.estimate.update({ where: { id }, data: { content: content as any, title: content.title, grandTotal: dec(totals.grandTotal) } });
     await this.audit.log(u, 'EDIT', 'Estimate', id, { grandTotal: e.grandTotal, content: prev }, { grandTotal: updated.grandTotal, content });
@@ -187,7 +204,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     status: 'APPROVED',
     number: e.number,
     draftRef: e.number ?? '',
-    docDate: e.createdAt,
+    docDate: estimateDateOf(e) as any,
     letterhead: lh,
     refs: [
       ['Site', c.siteName || site.name],

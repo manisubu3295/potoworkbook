@@ -504,6 +504,31 @@ model WorkbookEntry {
   @@index([vendorId])
 }
 
+/// Stock register: items issued (used) at a site. Receipts come from the workbook (approved orders).
+/// Never deleted: a wrong entry is cancelled with a reason.
+model StockIssue {
+  id            String    @id @default(cuid())
+  entityId      String
+  districtId    String
+  siteId        String
+  date          DateTime  @db.Date
+  item          String
+  itemKey       String
+  unit          String?
+  qty           Decimal   @db.Decimal(14, 3)
+  issuedTo      String?
+  purpose       String?
+  remarks       String?
+  createdById   String
+  createdAt     DateTime  @default(now())
+  cancelledAt   DateTime?
+  cancelledById String?
+  cancelReason  String?
+
+  @@index([siteId, itemKey])
+  @@index([districtId, date])
+}
+
 /// Append-only. UPDATE/DELETE are blocked by trigger (see migration).
 model AuditLog {
   id         BigInt   @id @default(autoincrement())

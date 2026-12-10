@@ -19,7 +19,7 @@ export const esc = (v: unknown) =>
 export const nl = (v: unknown) => esc(v).replace(/\n/g, '<br>');
 export const money = (n: number | null | undefined) =>
   n == null || isNaN(n) ? '' : n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const qty = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('en-IN', { maximumFractionDigits: 3 }));
+export const qty = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('en-IN', { maximumFractionDigits: 3 }));
 
 let fontCss: string | null = null;
 export function fonts(): string {

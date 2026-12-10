@@ -49,6 +49,7 @@ export function workbookRows(order: { id: string; billId: string | null; entityI
     const taxable = parts[i].amount;
     return {
       ...common,
+      ...(l.billRef ? { billNo: l.billRef } : {}),
       item: l.description || '(no description)',
       hsn: l.hsn ?? null,
       unit: l.unit ?? null,

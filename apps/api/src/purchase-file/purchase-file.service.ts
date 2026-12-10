@@ -7,7 +7,7 @@ import { contentTotals, DocumentsService } from '../documents/documents.service'
 import { PipelineService } from '../extraction/pipeline.service';
 import { buildComparison } from '../quotations/comparison';
 import { StorageService } from '../storage/storage.service';
-import { estimateHtml, ratesLabel } from './estimate.controller';
+import { estimateDateOf, estimateHtml, ratesLabel } from './estimate.controller';
 import { ContentsEntry, coverHtml, noQuotationHtml, originalPagesHtml, originalUnavailableHtml, requestsHtml, reviewedDataHtml, workbookHtml } from './render-file';
 
 interface Section {
@@ -88,7 +88,7 @@ export class PurchaseFileService {
     // 1. Internal Estimate
     for (const estimate of estimates) {
       const h = await estimateHtml(this.prisma, this.docs, estimate.id);
-      sections.push({ title: 'Internal Estimate', detail: `${estimate.number ?? ''} · ${ratesLabel(estimate.content as any)}`, date: estimate.createdAt, pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
+      sections.push({ title: 'Internal Estimate', detail: `${estimate.number ?? ''} · ${ratesLabel(estimate.content as any)}`, date: new Date(`${estimateDateOf(estimate)}T12:00:00+05:30`), pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
     }
 
     // 2. Quotations (not in the four-report file)

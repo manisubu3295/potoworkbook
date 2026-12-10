@@ -34,6 +34,8 @@ export interface DocLine {
   period?: string | null;
   indentNo?: string | null;
   remarks?: string | null;
+  /** Bill number this line came from, when several bills of one store were combined into one purchase */
+  billRef?: string | null;
 }
 
 export interface DocCharge {

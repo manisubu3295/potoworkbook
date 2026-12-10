@@ -96,7 +96,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
   const [openLine, setOpenLine] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [done, setDone] = useState<{ suggestVendor: any } | null>(bill.status === 'REVIEWED' ? { suggestVendor: null } : null);
-  const [dupConfirm, setDupConfirm] = useState<string | null>(null);
+  const [dupConfirm, setDupConfirm] = useState<{ message: string; id?: string; billNo?: string; status?: string } | null>(null);
   const editable = bill.canEdit;
   const extraction = bill.extraction;
   const threshold = bill.confidenceThreshold;
@@ -239,7 +239,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
       setDupConfirm(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setDupConfirm(e.message);
+      if (e instanceof ApiError && e.status === 409) setDupConfirm({ message: e.message, ...(e.body?.duplicateOf ?? {}) });
       else toast.error(e);
     } finally {
       setReviewing(false);
@@ -626,20 +626,29 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
       <Modal
         open={!!dupConfirm}
         onClose={() => setDupConfirm(null)}
-        title="Possible duplicate bill"
+        title="This bill is already in the app"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setDupConfirm(null)}>
-              Go back
-            </Button>
-            <Button loading={reviewing} onClick={() => markReviewed(true)}>
-              It is a different bill — save
+            {dupConfirm?.id ? (
+              <Link href={`/bills/${dupConfirm.id}`} className="btn-primary min-h-[44px]" onClick={() => setDupConfirm(null)}>
+                Open the earlier bill
+              </Link>
+            ) : (
+              <Button variant="secondary" onClick={() => setDupConfirm(null)}>
+                Go back
+              </Button>
+            )}
+            <Button variant="secondary" loading={reviewing} onClick={() => markReviewed(true)}>
+              Save this one too
             </Button>
           </>
         }
       >
-        <p className="text-sm text-ink-soft">{dupConfirm}</p>
-        <p className="mt-2 text-sm text-ink-muted">Same vendor, bill number, date and total were found on another bill. Save only if this is really a separate bill.</p>
+        <p className="text-sm text-ink-soft">{dupConfirm?.message}</p>
+        <p className="mt-2 text-sm text-ink-muted">
+          Your changes here are saved either way. To avoid two copies of one purchase, open the earlier bill and carry on there. Choose “Save this one too” only if this is really a separate bill
+          with the same store, number, date and total.
+        </p>
       </Modal>
     </div>
   );

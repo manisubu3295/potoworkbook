@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { Body, ConflictException, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { BillStatus, Prisma } from '@prisma/client';
 import { computeTotals, ExtractedBill, parseIndianDate } from '@pow/core';
@@ -15,6 +15,7 @@ import { PipelineService } from './pipeline.service';
 import { validateExtraction } from '@pow/core';
 
 export type BillData = ExtractedBill & {
+  parts?: import('@pow/core').BillPart[];
   supplyType?: 'INTRA' | 'INTER';
   overrides?: Record<string, any>;
   amountInWords?: string | null;
@@ -59,6 +60,7 @@ export function sanitizeBillData(d: any): BillData {
       gstRate: numOrNull(l.gstRate),
       kind: s(l.kind) ?? undefined,
       remarks: s(l.remarks),
+      billRef: s(l.billRef),
       amountOverride: ovr(l.amountOverride),
     })),
     charges: (d.charges ?? []).slice(0, 50).map((c: any) => ({ label: s(c.label) ?? 'Charge', amount: numOrNull(c.amount) ?? 0, taxable: !!c.taxable, gstRate: numOrNull(c.gstRate) })),
@@ -82,6 +84,7 @@ export function sanitizeBillData(d: any): BillData {
     roundToRupee: d.roundToRupee !== false,
     confirmed: Array.isArray(d.confirmed) ? d.confirmed.filter((x: any) => typeof x === 'string').slice(0, 3000) : [],
     totalChoice: d.totalChoice === 'PRINTED' || d.totalChoice === 'COMPUTED' ? d.totalChoice : null,
+    parts: Array.isArray(d.parts) ? d.parts.slice(0, 50) : undefined,
   } as BillData;
 }
 
@@ -239,7 +242,11 @@ export class BillsController {
     const t = totalsOf(data);
     const dup = await this.pipeline.findDuplicate(data.header.vendorGstin, data.header.billNo, data.header.billDate ? new Date(data.header.billDate) : null, t.grandTotal, id);
     if (dup && !body.confirmDuplicate) {
-      throw fail.conflict(`This looks like a bill already uploaded (bill ${dup.billNo}, ${dup.status.replace('_', ' ').toLowerCase()}).`, 'Open the earlier bill to compare, or confirm that this is a different bill.');
+      throw new ConflictException({
+        message: `The same bill (${dup.billNo}) was already uploaded on ${dup.createdAt.toLocaleDateString('en-IN')}.`,
+        fix: 'Open that bill and carry on there, or save this one too if it really is a separate bill.',
+        duplicateOf: { id: dup.id, billNo: dup.billNo, status: dup.status },
+      });
     }
 
     const orig = b.extraction as any as ExtractedBill | null;

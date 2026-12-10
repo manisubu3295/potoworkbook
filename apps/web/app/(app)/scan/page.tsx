@@ -10,7 +10,7 @@ import { queuedUploads, queueUpload, removeQueuedUpload } from '@/lib/offline';
 import { useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
-import { Button, EmptyState, Field, PageHeader, SearchSelect, Stepper } from '@/components/ui';
+import { Button, EmptyState, Field, Modal, PageHeader, SearchSelect, Stepper } from '@/components/ui';
 
 interface Site {
   id: string;
@@ -142,8 +142,32 @@ function Scan() {
   const effKind = forBillId ? 'QUOTATION' : kind;
   const ready = !!(eff.entityId && eff.districtId && eff.siteId && files.length);
 
+  type Seen = { id: string; sha256: string; originalName: string; createdAt: string; bills: { id: string; billNo: string | null; status: string }[] };
+  const [seenBefore, setSeenBefore] = useState<Seen[] | null>(null);
+
+  /** Same file uploaded before? Offer to open it instead of reading it again (and making a second copy). */
+  async function checkThenSubmit() {
+    if (!ready) return;
+    try {
+      if (globalThis.crypto?.subtle) {
+        const hashes = await Promise.all(
+          files.map(async (f) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('')),
+        );
+        const r = await api<{ found: Seen[] }>(`/files/check?sha256=${hashes.join(',')}`);
+        if (r.found.length) {
+          setSeenBefore(r.found);
+          return;
+        }
+      }
+    } catch {
+      // offline or no crypto: upload as usual; the server still warns before saving a duplicate
+    }
+    await submit();
+  }
+
   async function submit() {
     if (!ready) return;
+    setSeenBefore(null);
     setBusy(true);
     setPct(0);
     const fields: Record<string, string> = { ...eff, kind: effKind, ...(note.trim() ? { note: note.trim() } : {}) };
@@ -191,7 +215,7 @@ function Scan() {
         subtitle={
           forBillId
             ? 'Photograph or pick the quotation the vendor actually sent. It is read like a bill and attached to this purchase.'
-            : 'Photograph the bill or pick the PDF the site sent. One PDF may hold several bills; they are split automatically.'
+            : 'Photograph the bill or pick the PDF the site sent. One PDF may hold several bills from the same store; they become one purchase.'
         }
       />
 
@@ -325,7 +349,7 @@ function Scan() {
             <div className="h-full bg-navy-700 transition-all" style={{ width: `${pct}%` }} />
           </div>
         )}
-        <Button className="w-full text-base" loading={busy} disabled={!ready} onClick={submit}>
+        <Button className="w-full text-base" loading={busy} disabled={!ready} onClick={checkThenSubmit}>
           {busy ? `Uploading… ${pct}%` : files.length > 1 ? `Upload ${files.length} files and read them` : 'Upload and read bill'}
         </Button>
         {!ready && !busy && (
@@ -334,6 +358,42 @@ function Scan() {
           </p>
         )}
       </div>
+      <Modal
+        open={!!seenBefore}
+        onClose={() => setSeenBefore(null)}
+        title="Already uploaded"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setSeenBefore(null)}>
+              Cancel
+            </Button>
+            <Button variant="secondary" loading={busy} onClick={submit}>
+              Upload again anyway
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-soft">This file is already in the app. Open it and carry on there, so the same purchase is not entered twice.</p>
+        <ul className="mt-3 space-y-2">
+          {(seenBefore ?? []).map((f) => (
+            <li key={f.id} className="rounded-lg border border-line p-3 text-sm">
+              <div className="font-medium">{f.originalName}</div>
+              <div className="text-xs text-ink-muted">Uploaded {new Date(f.createdAt).toLocaleDateString('en-IN')}</div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {f.bills.length ? (
+                  f.bills.map((b) => (
+                    <Link key={b.id} href={`/bills/${b.id}`} className="btn-primary min-h-[40px] text-sm">
+                      Open bill {b.billNo ?? ''}
+                    </Link>
+                  ))
+                ) : (
+                  <span className="text-xs text-ink-muted">Still being read.</span>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Modal>
     </div>
   );
 }

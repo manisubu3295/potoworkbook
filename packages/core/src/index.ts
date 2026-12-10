@@ -9,3 +9,4 @@ export * from './validation';
 export * from './evaluate';
 export * from './districts';
 export * from './documents';
+export * from './merge';

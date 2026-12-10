@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import useSWR from 'swr';
-import { displayDate } from '@pow/core';
+import { displayDate, toLocalIso } from '@pow/core';
 import type { EntityQuotationContent } from '@pow/core';
 import { fetcher } from '@/lib/api';
 import { saveLabel, useAutosave } from '@/lib/autosave';
@@ -48,6 +48,7 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
     setC0((x) => ({ ...x, ...patch }));
   };
   const editable = e.editable;
+  const madeIso = toLocalIso(new Date(e.createdAt));
   const totals = totalsOf(c as any);
   const orderNo = e.order ? (e.order.number ? `${e.order.number}${e.order.revision ? `-R${e.order.revision}` : ''}` : `the ${e.order.type} draft`) : 'the purchase';
   const back = e.order ? `/orders/${e.order.id}` : `/purchases/${e.billId}`;
@@ -92,18 +93,22 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
       ) : (
         <div className="mt-4 space-y-5">
           <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Estimate">
-            <Field label="Heading" help="Printed at the top, for example INTERNAL ESTIMATE or RATE STATEMENT.">
-              <input className="input" list="estimate-titles" value={c.title} readOnly={!editable} onChange={(ev) => setC({ title: ev.target.value.toUpperCase().slice(0, 120) })} />
-              <datalist id="estimate-titles">
-                <option value="INTERNAL ESTIMATE" />
-                <option value="RATE STATEMENT" />
-                <option value="ESTIMATE" />
-              </datalist>
-            </Field>
-            <Field label="Date" help="The day the estimate was made. It cannot be changed.">
-              <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
-                <Lock className="h-4 w-4" /> {displayDate(e.createdAt)}
-              </div>
+            <Field label="Date" help={`Can be ${displayDate(e.createdAt)} (the day it was made) or later. For an earlier date, use the reference date below.`}>
+              <input
+                className="input"
+                type="date"
+                min={madeIso}
+                value={c.estimateDate ?? madeIso}
+                readOnly={!editable}
+                onChange={(ev) => {
+                  const v = ev.target.value;
+                  if (v && v < madeIso) {
+                    toast.error(`The date cannot be before ${displayDate(e.createdAt)}, the day the estimate was made.`);
+                    return;
+                  }
+                  setC({ estimateDate: v && v !== madeIso ? v : null });
+                }}
+              />
             </Field>
             <Field label="For" help="Usually the site">
               <input className="input" value={c.to?.name ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, name: ev.target.value } })} />

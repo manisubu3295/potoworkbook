@@ -35,6 +35,7 @@ export function sanitizeLines(lines: any): OrderContent['lines'] {
     period: str(l?.period, 200),
     indentNo: str(l?.indentNo, 60),
     remarks: str(l?.remarks, 500),
+    billRef: str(l?.billRef, 120),
     amountOverride: sanitizeOverride(l?.amountOverride),
   }));
 }
