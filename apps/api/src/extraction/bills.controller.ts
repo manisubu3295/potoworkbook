@@ -9,7 +9,7 @@ import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { assertDistrict, districtWhere } from '../common/scope';
 import { SettingsService } from '../masters/settings.service';
-import { aiAvailable, extractWithClaude } from './ai';
+import { aiAvailable, extractWithGemini } from './ai';
 import { diffCorrections, hintsForPrompt, mergeHints, vendorKeyOf, VendorHints } from './hints';
 import { PipelineService } from './pipeline.service';
 import { validateExtraction } from '@pow/core';
@@ -306,7 +306,7 @@ export class BillsController {
     const images = [];
     for (const p of b.pages) images.push({ page: p, png: await this.pipeline.pageImage(file, null, p) });
     const vendor = b.vendorGstin ? await this.prisma.vendor.findUnique({ where: { gstin: b.vendorGstin } }) : null;
-    const r = await extractWithClaude(images, hintsForPrompt(vendor?.hints as VendorHints));
+    const r = await extractWithGemini(images, hintsForPrompt(vendor?.hints as VendorHints));
     const district = await this.prisma.district.findUnique({ where: { id: b.districtId } });
     const gate = validateExtraction(r.bill, { tolerance: s.tolerance, supplyStateCode: district?.stateCode });
     await this.prisma.extractionLog.create({

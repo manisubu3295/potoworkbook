@@ -221,25 +221,23 @@ describe('extraction pipeline', () => {
 });
 
 describe('settings', () => {
-  it('only admins change extraction settings; OCR engine is validated', async () => {
+  it('only admins change extraction settings; values are validated', async () => {
     expect((await ctx.http().put('/settings/extraction').set(auth(staff.token)).send({ mode: 'AI_ONLY' })).status).toBe(403);
-    const bad = await ctx.http().put('/settings/extraction').set(auth(ctx.adminToken)).send({ ocrEngine: 'MAGIC' });
-    expect(bad.status).toBe(400);
+    expect((await ctx.http().put('/settings/extraction').set(auth(ctx.adminToken)).send({ mode: 'MAGIC' })).status).toBe(400);
+    // the old Google Vision setting is ignored, not stored
     const ok = await ctx.http().put('/settings/extraction').set(auth(ctx.adminToken)).send({ ocrEngine: 'GOOGLE_VISION' });
-    expect(ok.body.ocrEngine).toBe('GOOGLE_VISION');
-    const auto = await ctx.http().put('/settings/extraction').set(auth(ctx.adminToken)).send({ ocrEngine: 'AUTO' });
-    expect(auto.body.ocrEngine).toBe('AUTO');
-    await ctx.http().put('/settings/extraction').set(auth(ctx.adminToken)).send({ ocrEngine: 'TESSERACT' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.ocrEngine).toBeUndefined();
   });
 
-  it('reports which reading services are ready, and warns when Vision is selected without a key', async () => {
-    await ctx.http().put('/settings/extraction').set(auth(ctx.adminToken)).send({ ocrEngine: 'GOOGLE_VISION' });
+  it('reports which reading services are ready, and warns when the AI reader has no key', async () => {
+    await ctx.http().put('/settings/extraction').set(auth(ctx.adminToken)).send({ aiEnabled: true });
     const r = await ctx.http().get('/extraction/status').set(auth(ctx.adminToken));
     expect(r.status).toBe(200);
     expect(r.body.extractorOnline).toBe(extractorUp);
-    expect(typeof r.body.googleVision).toBe('boolean');
-    if (extractorUp && !r.body.googleVision) expect(r.body.warnings.join(' ')).toMatch(/Google Vision is selected but not configured/);
-    await ctx.http().put('/settings/extraction').set(auth(ctx.adminToken)).send({ ocrEngine: 'TESSERACT' });
+    expect(r.body.googleVision).toBeUndefined();
+    expect(r.body.ai).toBe(false);
+    expect(r.body.warnings.join(' ')).toMatch(/no GEMINI_API_KEY is set/);
   });
 
   it('accuracy stats are for admins and viewers, not staff', async () => {

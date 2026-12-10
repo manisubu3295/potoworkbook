@@ -9,20 +9,16 @@ import { useToast } from '@/components/toast';
 import { Button, EmptyState, Field, NumberInput, PageHeader, Skeleton } from '@/components/ui';
 
 type Mode = 'RULES_ONLY' | 'RULES_THEN_AI' | 'AI_ONLY' | 'MANUAL';
-type Engine = 'TESSERACT' | 'AUTO' | 'GOOGLE_VISION';
 interface Settings {
   mode: Mode;
   tolerance: number;
   confidenceThreshold: number;
   aiEnabled: boolean;
-  ocrEngine: Engine;
 }
 interface Status {
   settings: Settings;
   extractorOnline: boolean;
   tesseract: boolean;
-  googleVision: boolean;
-  googleVisionEndpoint: string | null;
   ai: boolean;
   aiModel: string;
   warnings: string[];
@@ -46,11 +42,6 @@ const MODES: { value: Mode; title: string; body: string }[] = [
   { value: 'RULES_ONLY', title: 'Rules only', body: 'Nothing leaves the server. Bills that fail the check open for typing.' },
   { value: 'AI_ONLY', title: 'AI for every bill', body: 'Every bill goes to the AI reader. Highest cost.' },
   { value: 'MANUAL', title: 'Manual entry', body: 'Do not read bills automatically; staff type every bill.' },
-];
-const ENGINES: { value: Engine; title: string; body: string }[] = [
-  { value: 'TESSERACT', title: 'Tesseract (local)', body: 'Free. Scans are read on your server; nothing leaves it.' },
-  { value: 'AUTO', title: 'Tesseract, then Google Vision', body: 'Only pages of bills that fail the check are sent to Google Vision. Low cost.' },
-  { value: 'GOOGLE_VISION', title: 'Google Vision for every scan', body: 'Best for phone photos. Every scanned page is sent to Google (outside India).' },
 ];
 const PATH_NAME: Record<string, string> = { RULES: 'PDF / Word text', OCR: 'Scan (OCR)', AI: 'AI reader', MANUAL: 'Typed by staff' };
 
@@ -107,13 +98,7 @@ export default function ExtractionSettingsPage() {
             detail={!status.queue ? 'Queue not reachable' : status.queue.inline ? 'Runs inside the API' : `${status.queue.workers} running · ${status.queue.waiting} waiting · ${status.queue.active} reading now`}
           />
           <Health ok={status.tesseract} label="Tesseract OCR (English + Tamil)" detail={status.tesseract ? 'Ready' : 'Not available'} />
-          <Health
-            ok={status.googleVision}
-            off={!status.googleVision}
-            label="Google Vision OCR"
-            detail={status.googleVision ? `Configured · ${status.googleVisionEndpoint}` : 'Not configured: set GOOGLE_VISION_API_KEY for the extractor service'}
-          />
-          <Health ok={status.ai} off={!status.ai} label="AI reader (Claude)" detail={status.ai ? `Ready · ${status.aiModel}` : 'Not configured: set ANTHROPIC_API_KEY for the API and worker'} />
+          <Health ok={status.ai} off={!status.ai} label="AI reader (Gemini Flash)" detail={status.ai ? `Ready · ${status.aiModel}` : 'Not configured: set GEMINI_API_KEY for the API and worker'} />
         </ul>
         {status.warnings.map((w) => (
           <p key={w} className="mt-3 flex gap-2 rounded-lg bg-attention-bg px-3 py-2 text-sm">
@@ -125,22 +110,13 @@ export default function ExtractionSettingsPage() {
       {/* settings */}
       <section className="card space-y-5 p-4">
         <Choice title="Reading mode" value={form.mode} options={MODES} onChange={(mode) => setForm({ ...form, mode })} />
-        <Choice
-          title="OCR engine for scans and photos"
-          value={form.ocrEngine}
-          options={ENGINES.map((e) => ({ ...e, disabled: e.value !== 'TESSERACT' && !status.googleVision, note: e.value !== 'TESSERACT' && !status.googleVision ? 'Needs a Google Vision key' : undefined }))}
-          onChange={(ocrEngine) => setForm({ ...form, ocrEngine })}
-        />
-        {form.ocrEngine !== 'TESSERACT' && (
-          <p className="rounded-lg border border-line bg-navy-50/50 px-3 py-2 text-xs text-ink-soft">
-            Privacy: Google Vision has no India-region endpoint. Page images are sent to Google for reading and, per Google’s terms, not kept after the request. Confirm the client agrees before switching this on.
-          </p>
-        )}
         <label className="flex min-h-[44px] items-start gap-3">
           <input type="checkbox" className="mt-1 h-5 w-5" checked={form.aiEnabled} onChange={(e) => setForm({ ...form, aiEnabled: e.target.checked })} />
           <span>
             <span className="block text-sm font-semibold">Allow the AI reader</span>
-            <span className="help">Switch off to keep every bill on your own server. Bills that fail the check then open for typing.</span>
+            <span className="help">
+              Bills that fail the totals check are sent to Google Gemini Flash to read. Switch off to keep every bill on your own server; those bills then open for typing.
+            </span>
           </span>
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -233,7 +209,7 @@ export default function ExtractionSettingsPage() {
               </table>
               {Object.keys(stats.ocrEngines).length > 0 && (
                 <p className="help mt-2">
-                  OCR engines used: {Object.entries(stats.ocrEngines).map(([e, n]) => `${e === 'google' ? 'Google Vision' : e === 'tesseract' ? 'Tesseract' : e} ${n}`).join(' · ')}
+                  OCR engines used: {Object.entries(stats.ocrEngines).map(([e, n]) => `${e === 'tesseract' ? 'Tesseract' : e} ${n}`).join(' · ')}
                 </p>
               )}
               {stats.aiTokens.input > 0 && <p className="help">AI tokens: {stats.aiTokens.input.toLocaleString('en-IN')} in, {stats.aiTokens.output.toLocaleString('en-IN')} out.</p>}

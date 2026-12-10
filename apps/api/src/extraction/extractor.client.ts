@@ -26,24 +26,9 @@ export class ExtractorClient {
     }
   }
 
-  async analyze(file: Buffer, name: string, mime: string, opts: { forceOcr?: boolean; ocrEngine?: string; pages?: number[] } = {}): Promise<AnalyzeResult> {
-    const r = await this.post('/analyze', file, name, mime, { force_ocr: String(!!opts.forceOcr), ocr_engine: opts.ocrEngine ?? '', pages: (opts.pages ?? []).join(',') });
+  async analyze(file: Buffer, name: string, mime: string, opts: { forceOcr?: boolean; pages?: number[] } = {}): Promise<AnalyzeResult> {
+    const r = await this.post('/analyze', file, name, mime, { force_ocr: String(!!opts.forceOcr), pages: (opts.pages ?? []).join(',') });
     return (await r.json()) as AnalyzeResult;
-  }
-
-  private visionCache: { at: number; ok: boolean } | null = null;
-  /** Is Google Vision configured on the extractor? (cached for a minute) */
-  async visionAvailable(): Promise<boolean> {
-    if (this.visionCache && Date.now() - this.visionCache.at < 60_000) return this.visionCache.ok;
-    let ok = false;
-    try {
-      const r = await fetch(`${config.extractorUrl}/health`, { signal: AbortSignal.timeout(4000) });
-      ok = !!((await r.json()) as any).googleVision;
-    } catch {
-      ok = false;
-    }
-    this.visionCache = { at: Date.now(), ok };
-    return ok;
   }
 
   async render(file: Buffer, name: string, mime: string, page: number, dpi = 150): Promise<Buffer> {

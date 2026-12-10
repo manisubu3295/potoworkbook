@@ -1,12 +1,12 @@
-import Anthropic from '@anthropic-ai/sdk';
 import { ExtractedBill, parseIndianDate } from '@pow/core';
 import { config } from '../common/config';
 
 /**
- * Vision fallback (section 6.4): send the bill's page images to Claude and get structured JSON back.
- * Uses structured outputs (output_config.format) so the response always matches BILL_SCHEMA.
- * Only called when the rules result fails the validation gate (or in AI_ONLY mode), and never when
- * the AI step is switched off in settings.
+ * AI reader (section 6.4): send the bill's page images to Gemini Flash and get structured JSON back.
+ * Asks for JSON matching BILL_SCHEMA (responseJsonSchema); if the model or endpoint does not accept the
+ * schema field, it retries in plain JSON mode with the schema in the prompt. The result then goes through the
+ * same totals check as the rules, so a misread number is flagged, never silently accepted.
+ * Only called when the rules result fails the check (or in AI_ONLY mode), and never when the AI step is off.
  */
 
 const str = { type: ['string', 'null'] } as const;
@@ -114,46 +114,75 @@ export interface AiResult {
 }
 
 export function aiAvailable() {
-  return !!config.anthropicKey || !!process.env.ANTHROPIC_AUTH_TOKEN;
+  return !!config.geminiKey;
 }
 
-export async function extractWithClaude(
+type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
+
+async function callGemini(parts: Part[], withSchema: boolean, fetchImpl: typeof fetch) {
+  const url = `${config.geminiEndpoint.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent`;
+  const body = {
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 32768,
+      responseMimeType: 'application/json',
+      ...(withSchema ? { responseJsonSchema: BILL_SCHEMA } : {}),
+    },
+  };
+  const r = await fetchImpl(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.geminiKey },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(180_000),
+  });
+  const json: any = await r.json().catch(() => ({}));
+  return { status: r.status, json };
+}
+
+export async function extractWithGemini(
   images: { page: number; png: Buffer }[],
   hints: string | null,
-  client = new Anthropic(),
+  fetchImpl: typeof fetch = fetch,
 ): Promise<AiResult> {
-  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  const parts: Part[] = [];
   for (const img of images) {
-    content.push({ type: 'text', text: `Page ${img.page}:` });
-    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: img.png.toString('base64') } });
+    parts.push({ text: `Page ${img.page}:` });
+    parts.push({ inlineData: { mimeType: 'image/png', data: img.png.toString('base64') } });
   }
-  content.push({
-    type: 'text',
-    text:
-      `These ${images.length} page(s) are one bill. Extract it into the JSON schema.` +
-      (hints ? `\n\nPast corrections made by our staff for this vendor (use them only as hints for how this vendor prints things):\n${hints}` : ''),
-  });
+  const ask =
+    `These ${images.length} page(s) are one bill. Extract it into the JSON schema.` +
+    (hints ? `\n\nPast corrections made by our staff for this vendor (use them only as hints for how this vendor prints things):\n${hints}` : '');
 
-  const response = await client.beta.messages.create({
-    model: config.anthropicModel,
-    max_tokens: 16000,
-    system: SYSTEM,
-    output_config: { effort: 'high', format: { type: 'json_schema', schema: BILL_SCHEMA as any } },
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    messages: [{ role: 'user', content }],
-  } as any);
+  let res = await callGemini([...parts, { text: ask }], true, fetchImpl);
+  if (res.status === 400 && !/api key/i.test(res.json?.error?.message ?? '')) {
+    // schema field not accepted: plain JSON mode with the schema written into the request
+    res = await callGemini([...parts, { text: `${ask}\n\nReturn only JSON that matches this JSON Schema:\n${JSON.stringify(BILL_SCHEMA)}` }], false, fetchImpl);
+  }
+  if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(res.json?.error?.message ?? ''))) throw new Error('Gemini refused the API key. Check GEMINI_API_KEY.');
+  if (res.status === 404) throw new Error(`Gemini model "${config.geminiModel}" was not found. Set GEMINI_MODEL to a current Flash model.`);
+  if (res.status === 429) throw new Error('Gemini rate limit or quota reached. Try again later or raise the quota.');
+  if (res.status !== 200) throw new Error(`Gemini error ${res.status}: ${res.json?.error?.message ?? 'no details'}`);
 
-  if (response.stop_reason === 'refusal') throw new Error('The AI model declined to read this bill.');
-  if (response.stop_reason === 'max_tokens') throw new Error('The bill is too long for one AI pass.');
-  const text = response.content.find((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')?.text;
-  if (!text) throw new Error('AI returned no data.');
-  const raw = JSON.parse(text);
+  const j = res.json;
+  if (j.promptFeedback?.blockReason) throw new Error(`Gemini declined to read this bill (${j.promptFeedback.blockReason}).`);
+  const cand = j.candidates?.[0];
+  if (!cand) throw new Error('Gemini returned no data.');
+  if (cand.finishReason === 'MAX_TOKENS') throw new Error('The bill is too long for one AI pass.');
+  if (cand.finishReason && !['STOP', 'FINISH_REASON_UNSPECIFIED'].includes(cand.finishReason)) throw new Error(`Gemini stopped early (${cand.finishReason}).`);
+  const text = (cand.content?.parts ?? [])
+    .filter((p: any) => typeof p.text === 'string' && !p.thought)
+    .map((p: any) => p.text)
+    .join('');
+  if (!text) throw new Error('Gemini returned no data.');
+  const raw = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+  const u = j.usageMetadata ?? {};
   return {
     bill: toExtracted(raw, images.map((i) => i.page)),
-    inputTokens: response.usage.input_tokens,
-    outputTokens: response.usage.output_tokens,
-    model: response.model,
+    inputTokens: u.promptTokenCount ?? 0,
+    outputTokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0),
+    model: j.modelVersion ?? config.geminiModel,
   };
 }
 

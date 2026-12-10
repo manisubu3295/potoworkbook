@@ -16,13 +16,6 @@ export interface ExtractionSettings {
   confidenceThreshold: number;
   /** master switch for the AI step (privacy) */
   aiEnabled: boolean;
-  /**
-   * OCR engine for scans and photos.
-   *  TESSERACT      local only, nothing leaves the server
-   *  AUTO           Tesseract first; pages of bills that fail the check are re-read with Google Vision
-   *  GOOGLE_VISION  every scanned page goes to Google Vision (Tesseract if Vision fails)
-   */
-  ocrEngine: 'TESSERACT' | 'AUTO' | 'GOOGLE_VISION';
 }
 
 export const DEFAULT_EXTRACTION: ExtractionSettings = {
@@ -30,7 +23,6 @@ export const DEFAULT_EXTRACTION: ExtractionSettings = {
   tolerance: 1.0,
   confidenceThreshold: 0.8,
   aiEnabled: true,
-  ocrEngine: ((e: string) => (e === 'auto' ? 'AUTO' : e.includes('google') ? 'GOOGLE_VISION' : 'TESSERACT'))((process.env.OCR_ENGINE ?? '').toLowerCase()),
 };
 
 @Injectable()
@@ -46,8 +38,10 @@ export class SettingsService {
     return this.prisma.setting.upsert({ where: { key }, create: { key, value: value as any }, update: { value: value as any } });
   }
 
-  extraction() {
-    return this.get<ExtractionSettings>('extraction', DEFAULT_EXTRACTION);
+  async extraction(): Promise<ExtractionSettings> {
+    // older saved settings may still carry ocrEngine (Google Vision was removed); drop it
+    const { ocrEngine: _gone, ...s } = (await this.get<ExtractionSettings>('extraction', DEFAULT_EXTRACTION)) as ExtractionSettings & { ocrEngine?: unknown };
+    return s;
   }
 }
 
@@ -65,14 +59,14 @@ export class SettingsController {
   @Put('extraction')
   async setExtraction(@CurrentUser() u: AuthUser, @Body() body: Partial<ExtractionSettings>) {
     const old = await this.settings.extraction();
-    const next = { ...old, ...body };
+    const { ocrEngine: _gone, ...rest } = body as Partial<ExtractionSettings> & { ocrEngine?: unknown };
+    const next = { ...old, ...rest };
     if (!['RULES_ONLY', 'RULES_THEN_AI', 'AI_ONLY', 'MANUAL'].includes(next.mode)) throw fail.bad('Unknown extraction mode.');
     next.tolerance = Number(next.tolerance);
     next.confidenceThreshold = Number(next.confidenceThreshold);
     if (!(next.tolerance >= 0 && next.tolerance <= 100)) throw fail.bad('Tolerance must be between 0 and 100 rupees.');
     if (!(next.confidenceThreshold >= 0 && next.confidenceThreshold <= 1)) throw fail.bad('Confidence threshold must be between 0 and 1.');
     next.aiEnabled = !!next.aiEnabled;
-    if (!['TESSERACT', 'AUTO', 'GOOGLE_VISION'].includes(next.ocrEngine)) throw fail.bad('Unknown OCR engine.', 'Choose TESSERACT, AUTO or GOOGLE_VISION.');
     await this.settings.set('extraction', next);
     await this.audit.log(u, 'UPDATE', 'Setting', 'extraction', old, next);
     return next;

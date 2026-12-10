@@ -4,7 +4,7 @@ Extractor service: turns an uploaded file into pages of positioned words.
 - Typed PDF: words straight from the PDF text layer (PyMuPDF).
 - Scanned PDF / photo: page image -> deskew, denoise, contrast -> Tesseract (eng+tam) words.
 - DOCX: paragraphs and table rows (cells get synthetic x positions so column mapping works the same way).
-- /render: page image (PNG) for the review screen and for the AI vision step.
+- /render: page image (PNG) for the review screen and for the AI reader.
 
 The service never stores files. Parsing into bill fields happens in the API (TypeScript rules),
 so the same rules run on text, OCR and DOCX input.
@@ -20,28 +20,15 @@ import fitz  # PyMuPDF
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import Response
 
-import google_vision
 from ocr import ocr_image as tesseract_ocr, preprocess_available
 from docx_reader import read_docx
 
-DEFAULT_ENGINE = os.environ.get("OCR_ENGINE", "tesseract").lower()
 
 
-def run_ocr(png: bytes, engine: str) -> dict[str, Any]:
-    """OCR with the chosen engine. Google Vision falls back to Tesseract if it is not configured or fails."""
-    engine = (engine or DEFAULT_ENGINE).lower()
-    if engine in ("google", "google_vision") and google_vision.available():
-        try:
-            return google_vision.ocr_google(png)
-        except Exception as e:  # network / quota: keep going with local OCR
-            res = tesseract_ocr(png)
-            res["engine"] = "tesseract"
-            res["fallbackReason"] = str(e)[:200]
-            return res
+def run_ocr(png: bytes) -> dict[str, Any]:
+    """Local OCR (Tesseract, English + Tamil). Nothing leaves the server."""
     res = tesseract_ocr(png)
     res["engine"] = "tesseract"
-    if engine in ("google", "google_vision"):
-        res["fallbackReason"] = "Google Vision not configured"
     return res
 
 
@@ -80,7 +67,7 @@ def check_token(x_extractor_token: str | None = Header(default=None)) -> None:
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "ocr": preprocess_available(), "googleVision": google_vision.available(), "googleVisionEndpoint": google_vision.ENDPOINT if google_vision.available() else None, "defaultEngine": DEFAULT_ENGINE}
+    return {"ok": True, "ocr": preprocess_available()}
 
 
 def _load_image_bytes(data: bytes, mime: str) -> bytes:
@@ -115,8 +102,8 @@ def _page_has_text(page: "fitz.Page") -> bool:
 
 
 @app.post("/analyze", dependencies=[Depends(check_token)])
-async def analyze(file: UploadFile = File(...), mime: str = Form(""), force_ocr: bool = Form(False), ocr_engine: str = Form(""), pages: str = Form("")) -> dict[str, Any]:
-    """`pages` ("2,3") limits the work to those pages (used to re-read failed bills with another engine)."""
+async def analyze(file: UploadFile = File(...), mime: str = Form(""), force_ocr: bool = Form(False), pages: str = Form("")) -> dict[str, Any]:
+    """`pages` ("2,3") limits the work to those pages (used to re-read only some pages)."""
     only = {int(x) for x in pages.split(",") if x.strip().isdigit()}
     started = time.time()
     data = await file.read()
@@ -140,7 +127,7 @@ async def analyze(file: UploadFile = File(...), mime: str = Form(""), force_ocr:
             else:
                 zoom = 300 / 72
                 pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
-                res = run_ocr(pix.tobytes("png"), ocr_engine)
+                res = run_ocr(pix.tobytes("png"))
                 # scale OCR coordinates back to PDF points so all pages share one coordinate system
                 s = 1 / zoom
                 for wd in res["words"]:
@@ -154,7 +141,7 @@ async def analyze(file: UploadFile = File(...), mime: str = Form(""), force_ocr:
     elif mime.startswith("image/") or name.endswith((".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp")):
         kind = "image"
         png = _load_image_bytes(data, mime or name)
-        res = run_ocr(png, ocr_engine)
+        res = run_ocr(png)
         pages.append({"page": 1, "width": res["width"], "height": res["height"], "source": "ocr", "words": res["words"], "ocrConfidence": res["confidence"], "deskewAngle": res["angle"], "engine": res.get("engine"), "fallbackReason": res.get("fallbackReason")})
     else:
         raise HTTPException(status_code=415, detail=f"Unsupported file type {mime or name}")

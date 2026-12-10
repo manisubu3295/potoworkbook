@@ -8,7 +8,7 @@ One Linux server (4 vCPU, 8 GB RAM, 100 GB disk is enough for 50 users and 20,00
 git clone <repo> pow && cd pow
 cp infra/.env.production.example infra/.env.production
 # fill in every value: DOMAIN, JWT_SECRET (openssl rand -base64 48), EXTRACTOR_TOKEN (openssl rand -hex 24),
-# POSTGRES_PASSWORD, SEED_ADMIN_PASSWORD, S3_*; optional ANTHROPIC_API_KEY, SMTP_URL, VAPID_* keys
+# POSTGRES_PASSWORD, SEED_ADMIN_PASSWORD, S3_*; optional GEMINI_API_KEY, SMTP_URL, VAPID_* keys
 docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.production up -d --build
 docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.production exec api npm run seed -w apps/api
 ```
@@ -60,7 +60,7 @@ docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.production
 - The audit log cannot be updated or deleted at database level. Keep backups 8 years if the audit retention rule applies to them.
 - File links are signed and expire after `SIGNED_URL_TTL_SECONDS` (default 5 minutes). Original files are never changed and keep their SHA-256.
 - Storage: use an encrypted bucket (S3 default encryption) or an encrypted server disk.
-- The AI reader and Google Vision send page images outside the server. Both are off unless their keys are set, and the AI step can be switched off in Settings › Bill reading.
+- The AI reader (Gemini Flash) sends page images to Google. It is off unless GEMINI_API_KEY is set, and the AI step can be switched off in Settings › Bill reading.
 
 ## Health and logs
 

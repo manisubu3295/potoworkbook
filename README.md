@@ -7,7 +7,7 @@ Purchase Order and Work Order management for construction sites: scan a vendor b
 | Web app (PWA) | `apps/web` | Next.js 14, React, TypeScript, Tailwind |
 | API + worker | `apps/api` | NestJS 10, Prisma 5, PostgreSQL, BullMQ on Redis, OpenAPI at `/docs` |
 | Shared logic | `packages/core` | GST, totals, amount in words, numbering, extraction checks |
-| Bill reader | `services/extractor` | Python FastAPI: PyMuPDF, python-docx, OpenCV, Tesseract (eng + tam), Google Vision (optional) |
+| Bill reader | `services/extractor` | Python FastAPI: PyMuPDF, python-docx, OpenCV, Tesseract (eng + tam) |
 
 ## Run locally
 
@@ -34,8 +34,7 @@ Files are stored on disk (`STORAGE_DRIVER=local`) by default. For S3-compatible 
 ```bash
 npm test                 # core unit tests + API tests (needs postgres; the extractor for the reading tests)
 npm run eval             # field-level accuracy on fixtures/ per path (rules, OCR); prints actual figures
-npm run eval -w apps/api -- --refresh --ocr=google   # same, with Google Vision as the OCR engine
-docker compose exec extractor python -m pytest -q /app   # extractor unit tests (Vision mocked)
+docker compose exec extractor python -m pytest -q /app   # extractor unit tests
 ```
 
 End-to-end browser tests (scan to approved PO, workbook, purchase file; desktop and phone sizes) run against a running stack:
@@ -64,23 +63,13 @@ Settings › Bill reading (admins) shows which services are ready, sets the mode
 4. A bill that fails the check goes to the AI reader, if it is allowed and a key is set. Its answer is checked the same way and cached by file hash.
 5. Otherwise the bill opens for the staff member with whatever was read filled in. The path used is logged per bill.
 
-**OCR engine:**
+**OCR:** scans and photos are read on the server with Tesseract (English + Tamil). Nothing leaves the server at this step.
 
-| Setting | What happens | Data leaves the server? |
-|---|---|---|
-| `TESSERACT` (default) | Local OCR | No |
-| `AUTO` | Tesseract first; only the pages of bills that fail the check are re-read with Google Vision | Only those pages |
-| `GOOGLE_VISION` | Every scanned page is read by Google Vision; if Vision fails, Tesseract | Every scanned page |
-
-To enable Google Vision:
-1. In Google Cloud, enable the Cloud Vision API and create an API key, or a service account with a JSON key.
-2. Put `GOOGLE_VISION_API_KEY=...` in `.env`. For a service account, set `GOOGLE_APPLICATION_CREDENTIALS` to the JSON file mounted in the extractor container.
-3. Restart the extractor: `docker compose up -d extractor`.
-4. Pick `AUTO` or `GOOGLE_VISION` in Settings › Bill reading. The options stay disabled until the extractor reports a key.
-
-Privacy: Google Vision has no India-region endpoint. Page images are sent to Google for the request; Google's terms say they are not stored. The client must agree before it is switched on.
-
-**AI reader (Claude):** set `ANTHROPIC_API_KEY` for the API and the worker (model `ANTHROPIC_MODEL`, default `claude-opus-5-5`). On a developer machine, `ant auth login` works instead of a key. The AI step can be switched off in settings; bills then never leave the server (unless Vision is on).
+**AI reader (Gemini Flash):** bills whose totals do not add up after the rules and OCR are sent, as page images, to Google Gemini Flash, which returns the bill as structured JSON. The result goes through the same totals check, so a misread number is flagged for review, never silently accepted.
+1. Create a key at aistudio.google.com (Get API key). Turn on billing for that Google Cloud project: on the free tier Google may use the content sent to improve its products.
+2. Put `GEMINI_API_KEY=...` in `.env` (and `apps/api/.env` when running outside Docker). `GEMINI_MODEL` defaults to `gemini-3.8-flash`; set it to the current Flash model if Google renames it.
+3. Restart the API and the worker. Settings › Bill reading shows "AI reader (Gemini Flash): Ready".
+4. The AI step can be switched off there; bills then never leave the server.
 
 **Learning loop:** when a staff member saves a checked bill, the fields they changed are stored per vendor and passed as hints the next time that vendor's bill is read.
 
@@ -127,7 +116,7 @@ The app does not make quotations in a vendor's name, backdate any document, or m
 ### Not verified before release
 
 - **Usability test** with 3 staff users (docs/USABILITY-TEST.md): needs real people on the staging server.
-- **Live services:** the Claude AI reader and Google Vision against their real APIs (no keys here), email sending, push to a real phone.
+- **Live services:** the Gemini Flash AI reader against the real API (no key here yet), email sending, push to a real phone.
 - **Full production stack** started with `infra/docker-compose.prod.yml` on a server with a domain (the images were built and the API image run locally; Caddy's certificate step needs a real domain).
 - **Performance targets** (pages under 3 s on 4G, 50 concurrent users, 8-page bill under 3 minutes) have not been load-tested.
 - **Safari / iOS 15+** has not been tested; Chrome on desktop and a phone-sized viewport have.

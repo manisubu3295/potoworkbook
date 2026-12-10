@@ -5,7 +5,7 @@ import { PrismaService } from '../common/prisma.service';
 import { SettingsService, ExtractionSettings } from '../masters/settings.service';
 import { NotificationsService } from '../notifications/notifications';
 import { StorageService } from '../storage/storage.service';
-import { aiAvailable, extractWithClaude } from './ai';
+import { aiAvailable, extractWithGemini } from './ai';
 import { ExtractorClient } from './extractor.client';
 import { applyHints, hintsForPrompt, vendorKeyOf, VendorHints } from './hints';
 import { AnalyzeResult, parseDocument, RuleBill } from './rules';
@@ -29,8 +29,8 @@ export function emptyBill(pages: number[]): ExtractedBill {
 /**
  * Extraction pipeline (section 6).
  *  RULES_ONLY     text layer / OCR + rules; manual review if the gate fails
- *  RULES_THEN_AI  rules first; Claude vision for bills that fail the gate; manual if still failing
- *  AI_ONLY        rules only to split pages into bills; Claude reads every bill
+ *  RULES_THEN_AI  rules first; Gemini Flash reads bills that fail the gate; manual if still failing
+ *  AI_ONLY        rules only to split pages into bills; Gemini Flash reads every bill
  *  MANUAL         no reading; one blank bill per file for manual entry
  */
 @Injectable()
@@ -59,7 +59,7 @@ export class PipelineService {
         created = [await this.createBill(file, emptyBill(range(pageCount)), null, 'MANUAL', { mode: 'MANUAL' }, settings)];
       } else {
         const t0 = Date.now();
-        const analysis = await this.extractor.analyze(buf, file.originalName, file.mime, { ocrEngine: settings.ocrEngine === 'GOOGLE_VISION' ? 'google' : 'tesseract' });
+        const analysis = await this.extractor.analyze(buf, file.originalName, file.mime);
         await this.prisma.sourceFile.update({ where: { id: fileId }, data: { progress: 40, pageCount: analysis.pages.length } });
         const ruleBills = analysis.pages.some((p) => p.words.length) ? parseDocument(analysis) : [];
         const groups: RuleBill[] = ruleBills.length ? ruleBills : [{ ...emptyBill(range(analysis.pages.length)), docKind: 'BILL', source: 'ocr' } as RuleBill];
@@ -112,32 +112,6 @@ export class PipelineService {
       });
     }
 
-    // AUTO OCR: a scanned bill read by Tesseract that fails the check is re-read with Google Vision
-    if (s.mode !== 'AI_ONLY' && s.ocrEngine === 'AUTO' && rb.source === 'ocr' && !candidates[0]?.gate.ok && (await this.extractor.visionAvailable())) {
-      const t0 = Date.now();
-      try {
-        const sub = await this.extractor.analyze(buf, file.originalName, file.mime, { forceOcr: true, ocrEngine: 'google', pages: rb.pages });
-        const vb = parseDocument(sub).sort((a, b) => b.lines.length - a.lines.length)[0];
-        const usedGoogle = sub.pages.some((p: any) => p.engine === 'google');
-        if (vb) {
-          applyHints(vb, hints);
-          vb.pages = rb.pages;
-          const gate = validateExtraction(vb, { tolerance: s.tolerance, supplyStateCode: supply });
-          candidates.push({ bill: vb, gate, path: 'OCR' });
-          await this.logPath(file.id, 'OCR', gate.ok, Date.now() - t0, {
-            pages: rb.pages,
-            engine: usedGoogle ? 'google' : 'tesseract',
-            ocrFallback: usedGoogle ? undefined : (sub.pages[0] as any)?.fallbackReason,
-            reread: true,
-            problems: gate.problems,
-          });
-        }
-      } catch (e: any) {
-        await this.logPath(file.id, 'OCR', false, Date.now() - t0, { pages: rb.pages, engine: 'google', reread: true, error: e.message });
-      }
-      candidates.sort((a, b) => score(b) - score(a));
-    }
-
     const needAi = s.mode === 'AI_ONLY' || (s.mode === 'RULES_THEN_AI' && !candidates[0]?.gate.ok);
     if (needAi && s.aiEnabled && aiAvailable()) {
       try {
@@ -168,7 +142,7 @@ export class PipelineService {
     const t0 = Date.now();
     const images = [];
     for (const p of pages) images.push({ page: p, png: await this.pageImage(file, buf, p) });
-    const r = await extractWithClaude(images, hints);
+    const r = await extractWithGemini(images, hints);
     const result = { bill: r.bill, inputTokens: r.inputTokens, outputTokens: r.outputTokens, model: r.model };
     await this.prisma.extractionCache.create({ data: { key, result: result as any } }).catch(() => undefined);
     return { ...result, cached: false, ms: Date.now() - t0 };

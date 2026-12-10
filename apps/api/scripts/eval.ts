@@ -5,7 +5,7 @@
  * For every fixtures/expected/<file>.json:
  *   RULES : text layer / DOCX -> rules            (typed files only)
  *   OCR   : forced OCR -> rules                   (every PDF/image)
- *   AI    : Claude vision                          (only when ANTHROPIC_API_KEY is set and --ai is passed)
+ *   AI    : Gemini Flash                           (only when GEMINI_API_KEY is set and --ai is passed)
  *   PIPE  : the production RULES_THEN_AI decision  (which path each bill would end up on)
  *
  * Analyses are cached in fixtures/analyzed/ so runs are repeatable without the extractor service;
@@ -29,18 +29,14 @@ interface Expected {
   bills: ExtractedBill[];
 }
 
-// --ocr=google runs the OCR path with Google Vision (needs GOOGLE_VISION_API_KEY on the extractor); cached separately
-const OCR_ENGINE = [...args].find((a) => a.startsWith('--ocr='))?.slice(6) ?? 'tesseract';
 
 async function analyze(file: string, forceOcr: boolean): Promise<AnalyzeResult> {
-  const engineTag = OCR_ENGINE === 'tesseract' ? '' : `.${OCR_ENGINE}`;
-  const cache = path.join(FIX, 'analyzed', `${file}${forceOcr ? '.ocr' : ''}${engineTag}.json`);
+  const cache = path.join(FIX, 'analyzed', `${file}${forceOcr ? '.ocr' : ''}.json`);
   if (!args.has('--refresh') && fs.existsSync(cache)) return JSON.parse(fs.readFileSync(cache, 'utf8'));
   const buf = fs.readFileSync(path.join(FIX, 'files', file));
   const form = new FormData();
   form.append('file', new Blob([buf]), file);
   form.append('force_ocr', String(forceOcr));
-  form.append('ocr_engine', OCR_ENGINE);
   const r = await fetch(`${EXTRACTOR}/analyze`, { method: 'POST', body: form, headers: { 'x-extractor-token': process.env.EXTRACTOR_TOKEN ?? '' } });
   if (!r.ok) throw new Error(`extractor ${r.status}: ${await r.text()}`);
   const json = (await r.json()) as AnalyzeResult;
@@ -98,10 +94,6 @@ async function main() {
         entry.runs[p] = { error: e.message };
         continue;
       }
-      if (OCR_ENGINE !== 'tesseract') {
-        const notUsed = analysed.pages.filter((pg: any) => pg.source === 'ocr' && pg.engine !== 'google');
-        if (notUsed.length) console.warn(`  ! ${exp.file}: Google Vision not used on ${notUsed.length} page(s): ${(notUsed[0] as any).fallbackReason ?? 'unknown'}`);
-      }
       const bills = parseDocument(analysed);
       const paired = pair(exp.bills, bills);
       const run: any = { billsFound: bills.length, billsExpected: exp.bills.length, bills: [] };
@@ -148,7 +140,7 @@ async function main() {
     shareNeedingAi: pipeBills ? `${((100 * needAi) / pipeBills).toFixed(1)}%` : '—',
     totalMismatchRate: pipeBills ? `${((100 * mismatch) / pipeBills).toFixed(1)}%` : '—',
   };
-  report.paths.AI = process.env.ANTHROPIC_API_KEY && args.has('--ai') ? 'see pipeline eval' : 'skipped (set ANTHROPIC_API_KEY and pass --ai)';
+  report.paths.AI = process.env.GEMINI_API_KEY && args.has('--ai') ? 'see pipeline eval' : 'skipped (set GEMINI_API_KEY and pass --ai)';
 
   const out = path.join(ROOT, 'eval-report.json');
   fs.writeFileSync(out, JSON.stringify(report, null, 2));

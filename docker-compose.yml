@@ -42,11 +42,6 @@ services:
     ports: ["8090:8090"]
     environment:
       EXTRACTOR_TOKEN: dev-extractor-token
-      OCR_ENGINE: ${OCR_ENGINE:-tesseract}
-      GOOGLE_VISION_API_KEY: ${GOOGLE_VISION_API_KEY:-}
-      GOOGLE_VISION_ENDPOINT: ${GOOGLE_VISION_ENDPOINT:-https://vision.googleapis.com}
-      # service-account alternative to the API key: mount the JSON file and point this at it
-      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8090/health')"]
       interval: 10s

@@ -13,7 +13,7 @@ import { ExtractionQueue } from './queue.service';
 export class ExtractionStatsController {
   constructor(private prisma: PrismaService, private settings: SettingsService, private queue: ExtractionQueue) {}
 
-  /** Which engines are ready. Google Vision is ready only when the extractor has a key or service account. */
+  /** Which engines are ready: local OCR (Tesseract) and the Gemini Flash AI reader. */
   @Get('status')
   async status() {
     const s = await this.settings.extraction();
@@ -30,18 +30,13 @@ export class ExtractionStatsController {
       queue,
       extractorOnline: !!extractor?.ok,
       tesseract: !!extractor?.ocr,
-      googleVision: !!extractor?.googleVision,
-      googleVisionEndpoint: extractor?.googleVisionEndpoint ?? null,
       ai: aiAvailable(),
-      aiModel: config.anthropicModel,
+      aiModel: config.geminiModel,
       warnings: [
         queue && !queue.inline && queue.workers === 0
           ? `No reading worker is running${queue.waiting ? `: ${queue.waiting} upload(s) are waiting` : ''}. Start it with "npm run worker" (or the worker service in Docker).`
           : null,
-        s.ocrEngine === 'GOOGLE_VISION' && !extractor?.googleVision
-          ? 'Google Vision is selected but not configured: scans are read with Tesseract. Set GOOGLE_VISION_API_KEY for the extractor service.'
-          : null,
-        s.aiEnabled && !aiAvailable() ? 'The AI reader is switched on but no Anthropic API key is set: bills that fail the check open for manual entry.' : null,
+        s.aiEnabled && !aiAvailable() ? 'The AI reader is switched on but no GEMINI_API_KEY is set: bills that fail the check open for manual entry.' : null,
       ].filter(Boolean),
     };
   }

@@ -25,7 +25,8 @@ x-app-env: &app-env
   S3_SECRET_KEY: ${S3_SECRET_KEY:-}
   S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
   SIGNED_URL_TTL_SECONDS: ${SIGNED_URL_TTL_SECONDS:-300}
-  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-}
   SMTP_URL: ${SMTP_URL:-}
   MAIL_FROM: ${MAIL_FROM:-PO Workbook <no-reply@example.org>}
   VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
@@ -65,8 +66,6 @@ services:
     restart: unless-stopped
     environment:
       EXTRACTOR_TOKEN: ${EXTRACTOR_TOKEN}
-      OCR_ENGINE: ${OCR_ENGINE:-tesseract}
-      GOOGLE_VISION_API_KEY: ${GOOGLE_VISION_API_KEY:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8090/health')"]
       interval: 30s
