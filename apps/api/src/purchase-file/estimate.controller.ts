@@ -16,10 +16,11 @@ import { NumberingService } from '../numbering/numbering.service';
 
 /**
  * Internal Estimate (Rate Statement): issued by the ordering entity on its OWN letterhead, from the order's items,
- * with its true creation date (never editable) and the label "Internal, not a vendor quotation".
+ * titled INTERNAL ESTIMATE or RATE STATEMENT (never a quotation), on a header typed by the user that cannot carry a store's name or GSTIN.
  * It is numbered from the entity/district EST series when it is made. One per order.
  */
-export const INTERNAL_LABEL = 'INTERNAL, NOT A VENDOR QUOTATION';
+/** The only titles an estimate may carry: it stays the organisation's internal document, never a quotation. */
+const ESTIMATE_TITLES = ['INTERNAL ESTIMATE', 'RATE STATEMENT'];
 const MAX_PER_PURCHASE = 10;
 
 /** The percentage the user gives for an estimate: added to (or, if negative, taken off) the bill's rates. */
@@ -135,7 +136,6 @@ export class EstimateController {
       editable: this.editable(u, o?.status ?? null),
       order: o && { id: o.id, type: o.type, status: o.status, number: o.number, revision: o.revision, siteId: o.siteId },
       billId: e.billId,
-      label: INTERNAL_LABEL,
     };
   }
 
@@ -160,6 +160,7 @@ export class EstimateController {
       if (asked < made) throw fail.bad(`The estimate date cannot be before ${displayDate(made)}, the day it was made.`, 'For an earlier date, fill in the reference line and reference date instead.');
       content.estimateDate = asked === made ? null : asked;
     } else content.estimateDate = null;
+    if (!ESTIMATE_TITLES.includes(content.title)) content.title = 'INTERNAL ESTIMATE';
     if (content.header) await this.notAStore(content.header, o?.billId ?? e.billId);
     const totals = contentTotals(content);
     const updated = await this.prisma.estimate.update({ where: { id }, data: { content: content as any, title: content.title, grandTotal: dec(totals.grandTotal) } });
@@ -234,7 +235,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   const orderNo = o?.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : null;
   const doc: RenderDoc = {
     kind: 'ESTIMATE',
-    title: c.title || 'INTERNAL ESTIMATE',
+    title: ESTIMATE_TITLES.includes(c.title) ? c.title : 'INTERNAL ESTIMATE',
     status: 'APPROVED',
     number: e.number,
     draftRef: e.number ?? '',
@@ -257,7 +258,6 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     terms: c.terms ?? [],
     notes: c.notes,
     signatory: { label: c.signatory?.label || 'Prepared by', name: c.signatory?.name, designation: c.signatory?.designation, forName: lh.orgName },
-    internalNote: INTERNAL_LABEL,
     footer: cfg.footer,
     template: cfg,
   };

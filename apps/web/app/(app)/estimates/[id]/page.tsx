@@ -22,7 +22,6 @@ interface EstimateResponse {
   createdAt: string;
   content: EntityQuotationContent;
   editable: boolean;
-  label: string;
   order: { id: string; type: 'PO' | 'WO'; status: string; number: string | null; revision: number } | null;
   billId: string | null;
   defaultHeader: EstimateHeader | null;
@@ -36,7 +35,7 @@ export default function EstimatePage() {
   return <EstimateEditor key={data.id} e={data} />;
 }
 
-/** Internal Estimate / Rate Statement: own letterhead, true creation date, "Internal, not a vendor quotation". */
+/** Internal Estimate / Rate Statement: own letterhead, true creation date. */
 function EstimateEditor({ e }: { e: EstimateResponse }) {
   const toast = useToast();
   const { me } = useSession();
@@ -64,7 +63,6 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
           <p className="text-sm text-ink-muted">{c.title === 'RATE STATEMENT' ? 'Rate statement' : 'Internal estimate'}</p>
           <h1 className="h-page truncate tabular-nums">{e.number}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-            <span className="chip bg-navy-50 text-navy-700">{e.label.toLowerCase().replace(/^./, (x) => x.toUpperCase())}</span>
             <span className="chip bg-white text-ink-soft ring-1 ring-line">
               {c.pricing?.basis === 'MARGIN' && c.pricing.marginPct ? `Bill rate ${c.pricing.marginPct > 0 ? '+' : '−'} ${Math.abs(c.pricing.marginPct)}%` : c.pricing?.basis === 'OWN' ? 'Own rates' : 'Bill rate'}
             </span>

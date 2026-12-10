@@ -3,7 +3,7 @@ import type { Worksheet } from 'exceljs';
 import { PrismaService } from '../common/prisma.service';
 import { contentTotals, DocumentsService } from '../documents/documents.service';
 import { Letterhead } from '../documents/render';
-import { estimateDateOf, INTERNAL_LABEL, ratesLabel } from './estimate.controller';
+import { estimateDateOf, ratesLabel } from './estimate.controller';
 
 /**
  * The four reports of one purchase as one Excel file, one sheet each, laid out like the printed documents:
@@ -184,7 +184,7 @@ export async function purchaseReportsXlsx(prisma: PrismaService, docs: Documents
     const ws = book.addWorksheet(name);
     sheetSetup(ws, `${c.title || 'Internal estimate'} ${e.number ?? ''}`, lh.orgName, ITEM_WIDTHS);
     letterhead(ws, lh, COLS);
-    title(ws, c.title || 'INTERNAL ESTIMATE', COLS, INTERNAL_LABEL);
+    title(ws, c.title === 'RATE STATEMENT' ? c.title : 'INTERNAL ESTIMATE', COLS);
     refs(
       ws,
       [['For', [c.to?.name, c.to?.address].filter(Boolean).join(', ')], ['Subject', c.subject ?? ''], ...(c.referenceText || c.referenceDate ? ([['Reference', `${c.referenceText ?? ''}${c.referenceDate ? ` dated ${displayDate(c.referenceDate)}` : ''}`]] as [string, string][]) : [])],

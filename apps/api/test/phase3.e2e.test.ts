@@ -100,7 +100,6 @@ describe('internal estimate', () => {
     expect(e.body.number).toMatch(/^AVTV\/EST\/\d\d-\d\d\/\d{4}$/);
     const g = await ctx.http().get(`/estimates/${e.body.id}`).set(auth(staff.token));
     expect(g.body.content.lines).toHaveLength(2);
-    expect(g.body.label).toBe('INTERNAL, NOT A VENDOR QUOTATION');
     // editable, but its date is not
     const content = { ...g.body.content, notes: 'Rates as per items list', lines: [{ ...g.body.content.lines[0], rate: 390 }, g.body.content.lines[1]] };
     const u = await ctx.http().put(`/estimates/${e.body.id}`).set(auth(staff.token)).send({ content, createdAt: '2020-01-01' });
@@ -108,7 +107,8 @@ describe('internal estimate', () => {
     const after = await ctx.prisma.estimate.findUniqueOrThrow({ where: { id: e.body.id } });
     expect(after.createdAt.toISOString()).toBe(new Date(g.body.createdAt).toISOString());
     const html = await ctx.http().get(`/estimates/${e.body.id}/preview`).set(auth(staff.token));
-    expect(html.text).toMatch(/INTERNAL, NOT A VENDOR QUOTATION/);
+    expect(html.text).toMatch(/INTERNAL ESTIMATE/);
+    expect(html.text).not.toMatch(/NOT A VENDOR QUOTATION/);
     expect(html.text).toMatch(/Rates as per items list/);
   });
 
@@ -125,6 +125,9 @@ describe('internal estimate', () => {
     expect(html).toMatch(/Run by the test/);
     expect(html).toMatch(/04173 222333/);
     expect(html).not.toMatch(/<img /);
+    // the title stays an internal estimate
+    await ctx.http().put(`/estimates/${e.body.id}`).set(auth(staff.token)).send({ content: { ...g.body.content, header, title: 'QUOTATION' } });
+    expect((await ctx.prisma.estimate.findUniqueOrThrow({ where: { id: e.body.id } })).title).toBe('INTERNAL ESTIMATE');
     // never a store's name or GSTIN (section 9)
     await ctx.prisma.vendor.upsert({ where: { gstin: '33BBBBB1111B1Z5' }, create: { name: 'Test Store Traders', gstin: '33BBBBB1111B1Z5' }, update: {} });
     for (const bad of [{ ...header, orgName: 'test store traders' }, { ...header, gstin: '33BBBBB1111B1Z5' }]) {
@@ -303,7 +306,8 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     expect(g.body.order).toBeNull();
     expect(g.body.content.lines).toHaveLength(2);
     const html = await ctx.http().get(`/estimates/${e.body.id}/preview`).set(auth(staff.token));
-    expect(html.text).toMatch(/INTERNAL, NOT A VENDOR QUOTATION/);
+    expect(html.text).toMatch(/INTERNAL ESTIMATE/);
+    expect(html.text).not.toMatch(/NOT A VENDOR QUOTATION/);
 
     const o = await ctx.http().post('/orders/from-bill').set(auth(staff.token)).send({ billId: b.id });
     expect(o.status).toBe(201);
@@ -337,7 +341,7 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     expect(four.worksheets.map((w) => w.name)).toEqual(['Estimate 1', 'Estimate 2', 'Bill', 'Purchase order', 'Workbook']);
     const est2 = four.getWorksheet('Estimate 2')!;
     const cells = (ws: any) => { const out: string[] = []; ws.eachRow((r: any) => r.eachCell((c: any) => out.push(String(c.value ?? '')))); return out.join(' | '); };
-    expect(cells(est2)).toMatch(/INTERNAL, NOT A VENDOR QUOTATION/);
+    expect(cells(est2)).toMatch(/INTERNAL ESTIMATE/);
     expect(cells(est2)).toMatch(/Bill rate \+ 10%/);
     expect(cells(est2)).toMatch(/Grand total/);
     expect(est2.headerFooter.oddFooter).toMatch(/Page &P of &N/);
