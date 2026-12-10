@@ -187,14 +187,14 @@ describe('purchase file PDF', () => {
     expect([...pages].sort((a: number, b: number) => a - b)).toEqual(pages);
   });
 
-  it('a purchase with no quotation gets the "No quotation obtained" page', async () => {
+  it('a purchase with no quotation gets the "No store quotation" page', async () => {
     const b = await itemsList();
     await ctx.http().put(`/purchases/${b.id}/no-quotation`).set(auth(staff.token)).send({ reason: 'Emergency purchase at site; only one shop nearby' });
     const o = await ctx.http().post('/orders/from-bill').set(auth(staff.token)).send({ billId: b.id });
     const r = await ctx.http().get(`/orders/${o.body.id}/purchase-file.pdf`).set(auth(staff.token)).buffer(true).parse(binary);
     expect(r.status).toBe(200);
     const job = await ctx.prisma.exportJob.findFirstOrThrow({ where: { kind: 'PURCHASE_FILE', params: { path: ['orderId'], equals: o.body.id } } });
-    expect((job.params as any).sections.map((s: any) => s.title)).toEqual(['No quotation obtained', 'Purchase Order', 'Bill: original', 'Bill: checked data', 'Workbook entries']);
+    expect((job.params as any).sections.map((s: any) => s.title)).toEqual(['No store quotation', 'Purchase Order', 'Bill: original', 'Bill: checked data', 'Workbook entries']);
   });
 
   it('bulk export runs in the background and is downloadable', async () => {
@@ -211,5 +211,56 @@ describe('purchase file PDF', () => {
     expect((await ctx.http().get(`/exports/${j.body.id}`).set(auth(viewer.token))).status).toBe(404);
     const d = await ctx.http().get(`/exports/${j.body.id}/download`).set(auth(staff.token)).buffer(true).parse(binary);
     expect(d.body.subarray(0, 4).toString()).toBe('%PDF');
+  });
+});
+
+describe('internal estimate before the order, and the one-file Excel', () => {
+  it('is made from the checked items list, unlocks the order and moves onto it', async () => {
+    const b = await itemsList();
+    // nothing done yet: no order
+    expect((await ctx.http().post('/orders/from-bill').set(auth(staff.token)).send({ billId: b.id })).status).toBe(409);
+    expect((await ctx.http().post(`/purchases/${b.id}/estimate`).set(auth(viewer.token))).status).toBe(403);
+    const e = await ctx.http().post(`/purchases/${b.id}/estimate`).set(auth(staff.token)).send({});
+    expect(e.status).toBe(201);
+    expect(e.body.number).toMatch(/^AVTV\/EST\/\d\d-\d\d\/\d{4}$/);
+    expect((await ctx.http().post(`/purchases/${b.id}/estimate`).set(auth(staff.token)).send({})).status).toBe(409);
+    const st = await ctx.http().get(`/purchases/${b.id}/quotations`).set(auth(staff.token));
+    expect(st.body.gate.ok).toBe(true);
+    expect(st.body.estimate.id).toBe(e.body.id);
+    const g = await ctx.http().get(`/estimates/${e.body.id}`).set(auth(staff.token));
+    expect(g.body.editable).toBe(true);
+    expect(g.body.order).toBeNull();
+    expect(g.body.content.lines).toHaveLength(2);
+    const html = await ctx.http().get(`/estimates/${e.body.id}/preview`).set(auth(staff.token));
+    expect(html.text).toMatch(/INTERNAL, NOT A VENDOR QUOTATION/);
+
+    const o = await ctx.http().post('/orders/from-bill').set(auth(staff.token)).send({ billId: b.id });
+    expect(o.status).toBe(201);
+    expect((await ctx.prisma.estimate.findUniqueOrThrow({ where: { id: e.body.id } })).orderId).toBe(o.body.id);
+    const od = await ctx.http().get(`/orders/${o.body.id}`).set(auth(staff.token));
+    expect(od.body.estimate.id).toBe(e.body.id);
+    // and it is the first section of the purchase file
+    await ctx.http().get(`/orders/${o.body.id}/purchase-file.pdf`).set(auth(staff.token)).buffer(true).parse(binary);
+    const job = await ctx.prisma.exportJob.findFirstOrThrow({ where: { kind: 'PURCHASE_FILE', params: { path: ['orderId'], equals: o.body.id } } });
+    expect((job.params as any).sections[0].title).toBe('Internal Estimate');
+
+    // one Excel: summary, bill, estimate, order and workbook sheets
+    const x = await ctx.http().get(`/orders/${o.body.id}/purchase-file.xlsx`).set(auth(viewer.token)).buffer(true).parse(binary);
+    expect(x.status).toBe(200);
+    const ExcelJS = await import('exceljs');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(x.body);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Summary', 'Bill items', 'Internal estimate items', 'PO-WO items', 'Workbook']);
+    const sum = wb.getWorksheet('Summary')!;
+    expect(sum.getRow(2).getCell(7).value).toBe(e.body.number);
+    expect(wb.getWorksheet('Bill items')!.rowCount).toBe(1 + 2 + 1);
+    expect(wb.getWorksheet('Internal estimate items')!.rowCount).toBe(1 + 2 + 1);
+
+    const many = await ctx.http().get(`/purchase-files/export.xlsx?siteId=${siteId}`).set(auth(ctx.adminToken)).buffer(true).parse(binary);
+    expect(many.status).toBe(200);
+    const wb2 = new ExcelJS.Workbook();
+    await wb2.xlsx.load(many.body);
+    expect(wb2.getWorksheet('Summary')!.rowCount).toBeGreaterThanOrEqual(1 + 3 + 1);
+    expect(wb2.getWorksheet('Workbook')!.rowCount).toBeGreaterThan(2);
   });
 });

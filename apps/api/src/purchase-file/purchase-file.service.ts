@@ -22,7 +22,7 @@ interface Section {
  *   cover and contents
  *   1. Internal Estimate (if made)
  *   2. Quotations: own-organisation quotation, store quotations as received (original pages + checked data),
- *      comparison statement, requests sent; or the "No quotation obtained" page
+ *      comparison statement, requests sent; or the "No store quotation" page
  *   3. Purchase Order / Work Order (with the Ratified mark when it applies)
  *   4. The bill / items list: original pages + the checked data table
  *   5. Workbook entries of this order
@@ -103,10 +103,10 @@ export class PurchaseFileService {
       if (cmp) qSections.push({ title: 'Comparison statement', detail: `${cmp.rows.length} quotations`, date: new Date(), pdf: await this.docs.renderPdf(cmp.html, 'Comparison statement', { band }) });
       if (qSections.length && requests.length) qSections.push({ title: 'Quotation requests sent', detail: `${requests.length} store${requests.length > 1 ? 's' : ''}`, pdf: await this.docs.renderPdf(requestsHtml({ letterhead: lh, template: cfg, requests }), 'Quotation requests', { band }) });
       if (!qSections.length) {
-        qSections.push({ title: 'No quotation obtained', detail: bill.noQuotationReason ?? '', pdf: await this.docs.renderPdf(noQuotationHtml({ letterhead: lh, template: cfg, reason: bill.noQuotationReason, requests }), 'Quotations', { band }) });
+        qSections.push({ title: 'No store quotation', detail: bill.noQuotationReason ?? '', pdf: await this.docs.renderPdf(noQuotationHtml({ letterhead: lh, template: cfg, reason: bill.noQuotationReason, requests }), 'Quotations', { band }) });
       }
     } else {
-      qSections.push({ title: 'No quotation obtained', detail: o.noQuotationReason ?? '', pdf: await this.docs.renderPdf(noQuotationHtml({ letterhead: lh, template: cfg, reason: o.noQuotationReason, requests: [] }), 'Quotations', { band }) });
+      qSections.push({ title: 'No store quotation', detail: o.noQuotationReason ?? '', pdf: await this.docs.renderPdf(noQuotationHtml({ letterhead: lh, template: cfg, reason: o.noQuotationReason, requests: [] }), 'Quotations', { band }) });
     }
     sections.push(...qSections);
 

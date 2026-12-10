@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { AlertTriangle, BadgeCheck, ChevronLeft, ChevronRight, Copy, Eye, FileDown, History, Lock, MessageCircle, Paperclip, Pencil, Plus, Send, Trash2, Undo2, X } from 'lucide-react';
+import { AlertTriangle, BadgeCheck, ChevronLeft, ChevronRight, Copy, Eye, FileDown, FileSpreadsheet, History, Lock, MessageCircle, Paperclip, Pencil, Plus, Send, Trash2, Undo2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -413,7 +413,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               <h2 id="nq-h" className="h-section">
                 Quotation
               </h2>
-              <Field label="No quotation obtained: reason" help="Needed before sending for approval, unless a quotation is attached below." className="mt-2">
+              <Field label="No quotation? Note why" help="Only needed if there is no estimate or quotation." className="mt-2">
                 <textarea className="input min-h-[56px]" value={doc.noQuotationReason ?? ''} readOnly={!order.canEdit} onChange={(e) => change((d) => ({ ...d, noQuotationReason: e.target.value || null }))} />
               </Field>
             </section>
@@ -678,16 +678,21 @@ function PurchaseFilePanel({ order }: { order: OrderResponse }) {
         <h2 id="pf-h" className="h-section">
           Purchase file
         </h2>
-        <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
-          <FileDown className="h-4 w-4" /> Purchase file PDF
-        </a>
+        <div className="flex flex-wrap gap-2">
+          <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
+            <FileDown className="h-4 w-4" /> PDF
+          </a>
+          <a href={`/api/orders/${order.id}/purchase-file.xlsx`} className="btn-secondary min-h-[44px]">
+            <FileSpreadsheet className="h-4 w-4" /> Excel
+          </a>
+        </div>
       </div>
-      <p className="help mt-1">One PDF with the internal estimate, quotations, this {order.type === 'WO' ? 'work order' : 'purchase order'}, the bill and its workbook entries.</p>
+      <p className="help mt-1">Bill, internal estimate, this {order.type === 'WO' ? 'work order' : 'purchase order'} and its workbook rows, together in one file.</p>
       <ul className="mt-3 grid gap-2 sm:grid-cols-2">
         <li className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
           <span className="min-w-0 flex-1">
             <span className="block font-medium">Internal estimate</span>
-            <span className="block text-xs text-ink-muted">{order.estimate ? `${order.estimate.number} · ${displayDate(order.estimate.createdAt)}` : 'Optional. On your own letterhead, marked internal.'}</span>
+            <span className="block text-xs text-ink-muted">{order.estimate ? `${order.estimate.number} · ${displayDate(order.estimate.createdAt)}` : 'Not made yet'}</span>
           </span>
           {order.estimate ? (
             <Link href={`/estimates/${order.estimate.id}`} className="btn-ghost min-h-[40px]">
@@ -705,7 +710,7 @@ function PurchaseFilePanel({ order }: { order: OrderResponse }) {
         <li className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
           <span className="min-w-0 flex-1">
             <span className="block font-medium">Workbook entries</span>
-            <span className="block text-xs text-ink-muted">{order.workbookRows ? `${order.workbookRows} row${order.workbookRows === 1 ? '' : 's'}` : 'Added when the order is approved.'}</span>
+            <span className="block text-xs text-ink-muted">{order.workbookRows ? `${order.workbookRows} row${order.workbookRows === 1 ? '' : 's'}` : 'Added after approval'}</span>
           </span>
           {order.workbookRows > 0 && (
             <Link href={`/workbook?orderId=${order.id}`} className="btn-ghost min-h-[40px]">

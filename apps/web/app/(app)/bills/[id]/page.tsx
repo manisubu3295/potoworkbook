@@ -940,7 +940,7 @@ function Done({ bill, data, total, suggestVendor, onEdit }: { bill: BillResponse
         <div className="mt-6 flex flex-col gap-2">
           {bill.kind === 'BILL' ? (
             <Link href={`/purchases/${bill.id}`} className="btn-primary text-base">
-              {bill.orderId ? 'Open the purchase' : 'Next: quotations'}
+              {bill.orderId ? 'Open the purchase' : 'Next: estimate'}
             </Link>
           ) : bill.forBillId ? (
             <Link href={`/purchases/${bill.forBillId}`} className="btn-primary text-base">

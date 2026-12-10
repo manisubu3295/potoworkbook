@@ -151,10 +151,15 @@ export function amountMismatches(lines: DocLine[]): number[] {
 export interface QuotationGateInput {
   vendorQuotations: number;
   entityQuotations: number;
+  /** internal estimates made for the purchase (on the client's own letterhead) */
+  internalEstimates?: number;
   noQuotationReason?: string | null;
 }
 
-/** A PO/WO may be created from a bill only after the quotation step: a real quotation, or a recorded reason. */
+/**
+ * A PO/WO may be created from a bill only after the estimate step: an internal estimate, a real quotation,
+ * or a recorded reason.
+ */
 export function quotationGateOk(g: QuotationGateInput): boolean {
-  return g.vendorQuotations + g.entityQuotations > 0 || !!(g.noQuotationReason && g.noQuotationReason.trim().length >= 5);
+  return g.vendorQuotations + g.entityQuotations + (g.internalEstimates ?? 0) > 0 || !!(g.noQuotationReason && g.noQuotationReason.trim().length >= 5);
 }

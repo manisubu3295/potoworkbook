@@ -440,7 +440,10 @@ model OrderRevision {
 
 model Estimate {
   id          String   @id @default(cuid())
-  orderId     String   @unique
+  /// the order it belongs to; set when the order is made from the bill
+  orderId     String?  @unique
+  /// the purchase (items list) it was made from, before the order exists
+  billId      String?  @unique
   number      String?
   title       String   @default("Internal Estimate")
   content     Json

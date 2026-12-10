@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { CalendarRange, ChevronLeft, ChevronRight, FilePlus2, Loader2, MapPin, Pencil, Upload } from 'lucide-react';
+import { CalendarRange, ChevronLeft, ChevronRight, FilePlus2, FileSpreadsheet, Loader2, MapPin, Pencil, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
@@ -33,6 +33,7 @@ interface Purchase {
   billDate: string | null;
   grandTotal: string | null;
   quotations: number;
+  estimateNo: string | null;
   noQuotationReason: string | null;
   step: 'CHECK' | 'QUOTATION' | 'ORDER' | 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'CANCELLED';
   order: { id: string; status: string; number: string | null; draftRef: string; type: string } | null;
@@ -47,7 +48,7 @@ interface Workspace {
 
 const STEP: Record<Purchase['step'], { label: string; tone: string; action: string }> = {
   CHECK: { label: 'Check the bill', tone: 'bg-attention-bg text-attention', action: 'Check' },
-  QUOTATION: { label: 'Add quotation', tone: 'bg-attention-bg text-attention', action: 'Quotation' },
+  QUOTATION: { label: 'Make estimate', tone: 'bg-attention-bg text-attention', action: 'Estimate' },
   ORDER: { label: 'Ready for order', tone: 'bg-navy-50 text-navy-700', action: 'Create order' },
   DRAFT: { label: 'Order draft', tone: 'bg-navy-50 text-navy-700', action: 'Open' },
   PENDING_APPROVAL: { label: 'Awaiting approval', tone: 'bg-attention-bg text-attention', action: 'Open' },
@@ -226,11 +227,18 @@ function SiteWorkspace() {
       )}
 
       <section aria-label={type === 'PO' ? 'Purchases' : 'Work orders'}>
-        <h2 className="h-section mb-2">
-          {type === 'PO' ? 'Purchases' : 'Work'} in {fy ? `FY ${fy}` : 'all years'} <span className="font-normal text-ink-muted">({list.length + data.manualOrders.length})</span>
-        </h2>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="h-section">
+            {type === 'PO' ? 'Purchases' : 'Work'} in {fy ? `FY ${fy}` : 'all years'} <span className="font-normal text-ink-muted">({list.length + data.manualOrders.length})</span>
+          </h2>
+          {list.some((p) => p.order) || data.manualOrders.length ? (
+            <a href={`/api/purchase-files/export.xlsx?siteId=${s.id}&type=${type}${fy ? `&fy=${fy}` : ''}`} className="btn-ghost min-h-[40px] text-sm">
+              <FileSpreadsheet className="h-4 w-4" /> Download Excel
+            </a>
+          ) : null}
+        </div>
         {!list.length && !data.manualOrders.length ? (
-          <EmptyState title={`No ${type === 'PO' ? 'purchase' : 'work'} bills yet`} body={`Upload the first bill for ${s.name}. After checking it you add the quotation, then create the ${type}.`} />
+          <EmptyState title={`No ${type === 'PO' ? 'purchase' : 'work'} bills yet`} body={`Upload the first bill for ${s.name}. Check it, make the estimate, then the ${type}.`} />
         ) : (
           <ul className="card divide-y divide-line">
             {list.map((p) => {
@@ -245,7 +253,7 @@ function SiteWorkspace() {
                         {p.billNo ? `Bill ${p.billNo}` : 'Bill no. —'}
                         {p.billDate ? ` · ${fmtDate(p.billDate)}` : ''}
                         {p.order?.number ? ` · ${p.order.number}` : p.order ? ` · ${p.order.draftRef}` : ''}
-                        {p.step !== 'CHECK' && p.step !== 'QUOTATION' ? ` · ${p.quotations ? `${p.quotations} quotation(s)` : 'no quotation'}` : ''}
+                        {p.estimateNo ? ` · Est. ${p.estimateNo}` : ''}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1">

@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { AlertTriangle, Building2, CheckCircle2, ChevronLeft, FileDown, FileText, Loader2, Mail, MessageCircle, Plus, Send, Upload } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCircle2, ChevronDown, ChevronLeft, FileDown, FileText, Loader2, Mail, MessageCircle, Pencil, Plus, Send, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -15,19 +15,20 @@ interface State {
   bill: { id: string; billNo: string | null; billDate: string | null; vendorName: string | null; grandTotal: string | null; status: string; orderType: 'PO' | 'WO' | null; entityId: string; siteId: string };
   site: { id: string; name: string } | null;
   order: { id: string; type: string; status: string; number: string | null } | null;
+  estimate: { id: string; number: string | null; title: string; grandTotal: string; createdAt: string } | null;
   entityQuotation: { id: string; status: string; number: string | null; issuerName: string; grandTotal: string; docDate: string; pricing: { basis: string; marginPct?: number } } | null;
   vendorQuotations: { id: string; status: string; vendorName: string | null; vendorGstin: string | null; number: string | null; date: string | null; grandTotal: string | null; flags: string[] }[];
   pendingFiles: { id: string; originalName: string; progress: number }[];
   requests: { id: string; vendorName: string; channel: string; createdAt: string }[];
   noQuotationReason: string | null;
   issuerOptions: { id: string; name: string; shortCode: string; gstin: string | null }[];
-  gate: { ok: boolean; vendorQuotations: number; entityQuotations: number };
+  gate: { ok: boolean; vendorQuotations: number; entityQuotations: number; internalEstimates: number };
   comparisonAvailable: boolean;
 }
 
 const fmt = (d: string | null) => displayDate(d) || '—';
 
-/** S6 step: quotations for one purchase (bill), then create the PO or WO. */
+/** S6 step: the internal estimate for one purchase (and any real store quotations), then the PO or WO. */
 export default function PurchasePage() {
   const { billId } = useParams<{ billId: string }>();
   const router = useRouter();
@@ -40,6 +41,7 @@ export default function PurchasePage() {
   const [request, setRequest] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [making, setMaking] = useState(false);
   useEffect(() => {
     if (data && reason === null) setReason(data.noQuotationReason ?? '');
   }, [data, reason]);
@@ -61,6 +63,17 @@ export default function PurchasePage() {
     }
   };
 
+  const makeEstimate = async () => {
+    setMaking(true);
+    try {
+      const r = await api<{ id: string }>(`/purchases/${billId}/estimate`, { method: 'POST', json: {} });
+      router.push(`/estimates/${r.id}`);
+    } catch (e) {
+      toast.error(e);
+      setMaking(false);
+    }
+  };
+
   const createOrder = async () => {
     setCreating(true);
     try {
@@ -72,6 +85,9 @@ export default function PurchasePage() {
     }
   };
 
+  const orderWord = type === 'WO' ? 'work order' : 'purchase order';
+  const quoteCount = data.vendorQuotations.length + data.pendingFiles.length + (data.entityQuotation ? 1 : 0);
+
   return (
     <div className="mx-auto max-w-3xl pb-36">
       <Stepper step={data.order ? 3 : 2} />
@@ -80,175 +96,194 @@ export default function PurchasePage() {
           <ChevronLeft className="h-4 w-4" /> {data.site.name}
         </Link>
       )}
-      <h1 className="h-page mt-1">Quotation</h1>
-      <div className="card mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 p-4 text-sm">
-        <span className="font-semibold">Items list{b.vendorName ? ` · ${b.vendorName}` : ''}</span>
-        <span className="text-ink-muted">{b.billNo ? `No. ${b.billNo} · ` : ''}{fmt(b.billDate)}</span>
-        <Money value={b.grandTotal} className="ml-auto font-semibold" />
-        <Link href={`/bills/${b.id}`} className="w-full text-xs font-medium text-navy-700 sm:w-auto">
-          View the items
-        </Link>
-      </div>
+      <h1 className="h-page mt-1">Internal estimate</h1>
+
+      <Link href={`/bills/${b.id}`} className="card mt-3 flex items-center gap-3 p-4 hover:bg-navy-50/40">
+        <FileText className="h-5 w-5 shrink-0 text-ink-muted" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{b.vendorName ?? 'Bill'}</span>
+          <span className="block text-sm text-ink-muted">
+            {b.billNo ? `Bill ${b.billNo} · ` : ''}
+            {fmt(b.billDate)}
+          </span>
+        </span>
+        <span className="text-right">
+          <Money value={b.grandTotal} className="block font-semibold" />
+          <span className="text-xs text-navy-700">See items</span>
+        </span>
+      </Link>
 
       {notChecked && (
         <p className="mt-4 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">
-          This items list is not checked yet. <Link href={`/bills/${b.id}`} className="font-semibold underline">Check it first</Link>.
+          The items on this bill are not checked yet. <Link href={`/bills/${b.id}`} className="font-semibold underline">Check them first</Link>.
         </p>
       )}
 
-      <p className="mt-4 text-sm text-ink-muted">The items read from the uploaded PDF are used below. Ask stores for their quotations, upload what they send, or issue one from your own organisation. Or say why there is none.</p>
+      {/* 1. The internal estimate: the usual next step */}
+      <section className="card mt-4 p-4" aria-labelledby="est-h">
+        <h2 id="est-h" className="h-section">
+          Estimate
+        </h2>
+        {data.estimate ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium tabular-nums">{data.estimate.number}</span>
+              <span className="block text-sm text-ink-muted">{fmt(data.estimate.createdAt)}</span>
+            </span>
+            <Money value={data.estimate.grandTotal} className="font-semibold" />
+            <div className="flex w-full gap-2 sm:w-auto">
+              <Link href={`/estimates/${data.estimate.id}`} className="btn-secondary min-h-[44px] flex-1 sm:flex-none">
+                <Pencil className="h-4 w-4" /> Open
+              </Link>
+              <a href={`/api/estimates/${data.estimate.id}/pdf`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[44px] flex-1 sm:flex-none">
+                <FileDown className="h-4 w-4" /> PDF
+              </a>
+            </div>
+          </div>
+        ) : (
+          <>
+            <p className="mt-1 text-sm text-ink-muted">Takes the items from this bill. You can change any rate or line after.</p>
+            {editable && (
+              <Button className="mt-3 w-full text-base sm:w-auto" loading={making} disabled={notChecked || !can('createDraft')} onClick={makeEstimate}>
+                <Plus className="h-4 w-4" /> Make internal estimate
+              </Button>
+            )}
+          </>
+        )}
+      </section>
 
-      {/* 1. Vendor quotations actually received */}
-      <section className="card mt-4 p-4" aria-labelledby="vq-h">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="vq-h" className="h-section">
-            Quotations from stores
-          </h2>
+      {/* 2. Real quotations from stores: optional */}
+      <details className="card group mt-4" open={quoteCount > 0 || data.requests.length > 0 || undefined}>
+        <summary className="flex min-h-[52px] cursor-pointer list-none items-center gap-2 px-4 py-3">
+          <span className="h-section flex-1">Store quotations</span>
+          <span className="text-sm text-ink-muted">{quoteCount ? `${quoteCount} attached` : 'Optional'}</span>
+          <ChevronDown className="h-4 w-4 text-ink-muted transition group-open:rotate-180" />
+        </summary>
+        <div className="border-t border-line px-4 pb-4 pt-3">
           {editable && (
             <div className="flex flex-wrap gap-2">
-              <Link href={`/scan?siteId=${b.siteId}&forBillId=${b.id}`} className="btn-secondary min-h-[40px]">
-                <Upload className="h-4 w-4" /> Upload quotation
+              <Link href={`/scan?siteId=${b.siteId}&forBillId=${b.id}`} className="btn-secondary min-h-[44px]">
+                <Upload className="h-4 w-4" /> Upload a quotation
               </Link>
-              <Button variant="ghost" className="min-h-[40px]" onClick={() => setRequest(true)}>
-                <Send className="h-4 w-4" /> Request one
+              <Button variant="ghost" className="min-h-[44px]" onClick={() => setRequest(true)}>
+                <Send className="h-4 w-4" /> Ask a store
               </Button>
+              {!data.entityQuotation && data.issuerOptions.length > 0 && (
+                <Button variant="ghost" className="min-h-[44px]" onClick={() => setOwn(true)}>
+                  <Building2 className="h-4 w-4" /> From our other organisation
+                </Button>
+              )}
             </div>
           )}
-        </div>
-        {!data.vendorQuotations.length && !data.pendingFiles.length && <p className="help mt-2">None attached yet. Tap “Request one” to send the items to a store, then upload the quotation it sends back.</p>}
-        <ul className="mt-3 space-y-2">
-          {data.pendingFiles.map((f) => (
-            <li key={f.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
-              <Loader2 className="h-4 w-4 animate-spin text-navy-700" />
-              <span className="flex-1 truncate">{f.originalName}</span>
-              <span className="text-xs text-ink-muted">Reading… {f.progress}%</span>
-            </li>
-          ))}
-          {data.vendorQuotations.map((q) => (
-            <li key={q.id}>
-              <Link href={`/bills/${q.id}`} className="block rounded-lg border border-line px-3 py-2 hover:bg-navy-50/50">
-                <div className="flex items-center gap-3">
-                  <FileText className="h-4 w-4 shrink-0 text-navy-700" />
+          {!quoteCount && <p className="help mt-2">If a store gave you a quotation, upload it here.</p>}
+          <ul className="mt-3 space-y-2">
+            {data.pendingFiles.map((f) => (
+              <li key={f.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
+                <Loader2 className="h-4 w-4 animate-spin text-navy-700" />
+                <span className="flex-1 truncate">{f.originalName}</span>
+                <span className="text-xs text-ink-muted">Reading… {f.progress}%</span>
+              </li>
+            ))}
+            {data.vendorQuotations.map((q) => (
+              <li key={q.id}>
+                <Link href={`/bills/${q.id}`} className="block rounded-lg border border-line px-3 py-2 hover:bg-navy-50/50">
+                  <div className="flex items-center gap-3">
+                    <FileText className="h-4 w-4 shrink-0 text-navy-700" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{q.vendorName ?? 'Store name not read'}</span>
+                      <span className="block text-xs text-ink-muted">
+                        {q.number ? `No. ${q.number} · ` : ''}
+                        {fmt(q.date)}
+                      </span>
+                    </span>
+                    <span className="text-right">
+                      <Money value={q.grandTotal} className="block text-sm" />
+                      {q.status === 'REVIEWED' || q.status === 'PO_CREATED' ? <span className="chip bg-ok-bg text-ok">Checked</span> : <StatusBadge status={q.status} />}
+                    </span>
+                  </div>
+                  {q.flags.map((f) => (
+                    <p key={f} className="mt-1.5 flex items-start gap-1.5 text-xs text-attention">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {f}
+                    </p>
+                  ))}
+                </Link>
+              </li>
+            ))}
+            {data.entityQuotation && (
+              <li>
+                <Link href={`/quotations/${data.entityQuotation.id}`} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 hover:bg-navy-50/50">
+                  <Building2 className="h-4 w-4 shrink-0 text-navy-700" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{q.vendorName ?? 'Vendor not read'}</span>
+                    <span className="block truncate text-sm font-medium">{data.entityQuotation.issuerName}</span>
                     <span className="block text-xs text-ink-muted">
-                      {q.number ? `No. ${q.number} · ` : ''}
-                      {fmt(q.date)}
+                      {data.entityQuotation.number ?? 'Draft'} · {fmt(data.entityQuotation.docDate)}
                     </span>
                   </span>
                   <span className="text-right">
-                    <Money value={q.grandTotal} className="block text-sm" />
-                    {q.status === 'REVIEWED' || q.status === 'PO_CREATED' ? <span className="chip bg-ok-bg text-ok">Checked</span> : <StatusBadge status={q.status} />}
+                    <Money value={data.entityQuotation.grandTotal} className="block text-sm" />
+                    <span className={clsx('chip', data.entityQuotation.status === 'ISSUED' ? 'bg-ok-bg text-ok' : 'bg-navy-50 text-navy-700')}>{data.entityQuotation.status === 'ISSUED' ? 'Issued' : 'Draft'}</span>
                   </span>
-                </div>
-                {q.flags.map((f) => (
-                  <p key={f} className="mt-1.5 flex items-start gap-1.5 text-xs text-attention">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {f}
-                  </p>
-                ))}
-              </Link>
-            </li>
-          ))}
-        </ul>
-        {data.requests.length > 0 && (
-          <p className="help mt-3">
-            Requests sent (upload each store’s reply when it arrives):
-          </p>
-        )}
-        {data.requests.length > 0 && (
-          <ul className="mt-2 space-y-1.5">
-            {data.requests.map((r) => (
-              <li key={r.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
-                <Send className="h-4 w-4 shrink-0 text-navy-700" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{r.vendorName}</span>
-                  <span className="block text-xs text-ink-muted">
-                    {fmt(r.createdAt)} · {r.channel === 'PRINT' ? 'Printed' : r.channel === 'EMAIL' ? 'Email' : 'WhatsApp'}
-                  </span>
-                </span>
-                <a href={`/api/purchases/${billId}/requests/${r.id}/pdf`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[40px] text-xs">
-                  <FileDown className="h-4 w-4" /> Request PDF
-                </a>
+                </Link>
               </li>
-            ))}
+            )}
           </ul>
-        )}
-      </section>
-
-      {/* 2. Quotation from one of the client's own organisations */}
-      <section className="card mt-4 p-4" aria-labelledby="eq-h">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="eq-h" className="h-section">
-            Quotation from your own organisation
-          </h2>
-          {editable && !data.entityQuotation && data.issuerOptions.length > 0 && (
-            <Button variant="secondary" className="min-h-[40px]" onClick={() => setOwn(true)}>
-              <Plus className="h-4 w-4" /> Make quotation
+          {data.requests.length > 0 && (
+            <>
+              <p className="mt-4 text-sm font-medium">Asked</p>
+              <ul className="mt-2 space-y-1.5">
+                {data.requests.map((r) => (
+                  <li key={r.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{r.vendorName}</span>
+                      <span className="block text-xs text-ink-muted">
+                        {fmt(r.createdAt)} · {r.channel === 'PRINT' ? 'Printed' : r.channel === 'EMAIL' ? 'Email' : 'WhatsApp'}
+                      </span>
+                    </span>
+                    <a href={`/api/purchases/${billId}/requests/${r.id}/pdf`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[40px] text-xs">
+                      <FileDown className="h-4 w-4" /> Letter
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {data.comparisonAvailable && (
+            <a href={`/api/purchases/${billId}/comparison.pdf`} target="_blank" rel="noreferrer" className="btn-secondary mt-3 w-full">
+              <FileDown className="h-4 w-4" /> Compare quotations (PDF)
+            </a>
+          )}
+          <Field label="No quotation? Note why (optional)" className="mt-4">
+            <textarea className="input min-h-[56px]" placeholder="Urgent at site, only one shop nearby" value={reason ?? ''} readOnly={!editable} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          {editable && (reason ?? '') !== (data.noQuotationReason ?? '') && (
+            <Button variant="secondary" className="mt-2 min-h-[40px]" onClick={() => saveReason(reason ?? '')}>
+              Save note
             </Button>
           )}
         </div>
-        {data.entityQuotation ? (
-          <Link href={`/quotations/${data.entityQuotation.id}`} className="mt-3 flex items-center gap-3 rounded-lg border border-line px-3 py-2 hover:bg-navy-50/50">
-            <Building2 className="h-4 w-4 shrink-0 text-navy-700" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">{data.entityQuotation.issuerName}</span>
-              <span className="block text-xs text-ink-muted">
-                {data.entityQuotation.number ?? 'Draft'} · {fmt(data.entityQuotation.docDate)} · {data.entityQuotation.pricing?.basis === 'MARGIN' ? `list rate + ${data.entityQuotation.pricing.marginPct}%` : data.entityQuotation.pricing?.basis === 'OWN' ? 'own rates' : 'list rate'}
-              </span>
-            </span>
-            <span className="text-right">
-              <Money value={data.entityQuotation.grandTotal} className="block text-sm" />
-              <span className={clsx('chip', data.entityQuotation.status === 'ISSUED' ? 'bg-ok-bg text-ok' : 'bg-navy-50 text-navy-700')}>{data.entityQuotation.status === 'ISSUED' ? 'Issued' : 'Draft — issue it'}</span>
-            </span>
-          </Link>
-        ) : (
-          <p className="help mt-2">
-            {data.issuerOptions.length
-              ? 'One of your other organisations quotes on its own letterhead, with today’s date.'
-              : 'Needs a second organisation in Settings › Masters (the one ordering cannot quote to itself).'}
-          </p>
-        )}
-      </section>
-
-      {/* 3. No quotation */}
-      <section className="card mt-4 p-4" aria-labelledby="nq-h">
-        <h2 id="nq-h" className="h-section">
-          No quotation obtained
-        </h2>
-        <Field label="Reason" help="For example: emergency purchase at site; only one shop nearby." className="mt-2">
-          <textarea className="input min-h-[64px]" value={reason ?? ''} readOnly={!editable} onChange={(e) => setReason(e.target.value)} />
-        </Field>
-        {editable && (reason ?? '') !== (data.noQuotationReason ?? '') && (
-          <Button variant="secondary" className="mt-2 min-h-[40px]" onClick={() => saveReason(reason ?? '')}>
-            Save reason
-          </Button>
-        )}
-      </section>
-
-      {data.comparisonAvailable && (
-        <a href={`/api/purchases/${billId}/comparison.pdf`} target="_blank" rel="noreferrer" className="btn-secondary mt-4 w-full">
-          <FileDown className="h-4 w-4" /> Comparison statement (PDF)
-        </a>
-      )}
+      </details>
 
       <div className="fixed inset-x-0 bottom-[64px] z-20 border-t border-line bg-white/95 px-4 py-3 backdrop-blur md:bottom-0 md:left-60">
         <div className="mx-auto flex max-w-3xl flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-          <p className="flex-1 text-xs sm:text-sm">
-            {data.gate.ok ? (
+          <p className="flex-1 text-sm">
+            {data.order ? (
+              <span className="text-ink-muted">The {orderWord} is made.</span>
+            ) : data.gate.ok ? (
               <span className="flex items-center gap-1.5 text-ok">
-                <CheckCircle2 className="h-4 w-4" /> Quotation step done
+                <CheckCircle2 className="h-4 w-4" /> Ready for the {orderWord}
               </span>
             ) : (
-              <span className="text-ink-muted">Add a checked quotation, issue your organisation’s quotation, or give a reason.</span>
+              <span className="text-ink-muted">Make the estimate first.</span>
             )}
           </p>
           {data.order ? (
             <Link href={`/orders/${data.order.id}`} className="btn-primary w-full text-base sm:w-auto">
-              Open {data.order.number ?? `the ${data.order.type}`}
+              Open {data.order.number ?? `the ${orderWord}`}
             </Link>
           ) : (
             <Button className="w-full text-base sm:w-auto" disabled={!data.gate.ok || notChecked || !can('createDraft')} loading={creating} onClick={createOrder}>
-              Create {type === 'WO' ? 'Work Order' : 'Purchase Order'}
+              Create {orderWord}
             </Button>
           )}
         </div>
@@ -270,7 +305,7 @@ function OwnQuotation({ state, onClose, onDone }: { state: State; onClose: () =>
     <Modal
       open
       onClose={onClose}
-      title="Quotation from your own organisation"
+      title="Quotation from our other organisation"
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>

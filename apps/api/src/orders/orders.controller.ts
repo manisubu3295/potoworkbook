@@ -59,11 +59,12 @@ export class OrdersController {
 
   /** Purchase quotation state for a bill: the gate before a PO/WO. */
   private async gateFor(billId: string, noQuotationReason?: string | null) {
-    const [vendorQuotations, entityQuotations] = await Promise.all([
+    const [vendorQuotations, entityQuotations, internalEstimates] = await Promise.all([
       this.prisma.bill.count({ where: { forBillId: billId, kind: 'QUOTATION', status: { in: ['REVIEWED', 'PO_CREATED'] } } }),
       this.prisma.quotation.count({ where: { billId, status: 'ISSUED' } }),
+      this.prisma.estimate.count({ where: { billId } }),
     ]);
-    return { vendorQuotations, entityQuotations, noQuotationReason, ok: quotationGateOk({ vendorQuotations, entityQuotations, noQuotationReason }) };
+    return { vendorQuotations, entityQuotations, internalEstimates, noQuotationReason, ok: quotationGateOk({ vendorQuotations, entityQuotations, internalEstimates, noQuotationReason }) };
   }
 
   @Get()
@@ -173,7 +174,7 @@ export class OrdersController {
     }
     const gate = await this.gateFor(bill.id, bill.noQuotationReason);
     if (!gate.ok)
-      throw fail.conflict('The quotation step is not done for this purchase.', 'Attach a vendor quotation, issue the entity quotation, or record why no quotation was obtained.');
+      throw fail.conflict('Make the internal estimate first.', 'Tap "Make internal estimate" on this purchase, or attach a store quotation, or write why there is none.');
     const type: DocType = body.type === 'WO' || (!body.type && bill.orderType === 'WO') ? 'WO' : 'PO';
     const [site, entity] = await Promise.all([
       this.prisma.site.findUniqueOrThrow({ where: { id: bill.siteId } }),
@@ -238,6 +239,7 @@ export class OrdersController {
       });
       await tx.bill.update({ where: { id: bill.id }, data: { status: 'PO_CREATED', orderId: o.id } });
       await tx.quotation.updateMany({ where: { billId: bill.id }, data: { orderId: o.id } });
+      await tx.estimate.updateMany({ where: { billId: bill.id, orderId: null }, data: { orderId: o.id } });
       await this.audit.log(u, 'CREATE', 'Order', o.id, null, { type, billId: bill.id, grandTotal: t.grandTotal, draftRef: draftRef(o.seqId) }, tx);
       return o;
     });
@@ -342,8 +344,9 @@ export class OrdersController {
     if (!o.billId) {
       const linked = await this.prisma.quotation.count({ where: { orderId: o.id, status: 'ISSUED' } });
       const quoteFiles = await this.prisma.bill.count({ where: { file: { orderId: o.id }, kind: 'QUOTATION', status: 'REVIEWED' } });
-      if (!quotationGateOk({ vendorQuotations: quoteFiles, entityQuotations: linked, noQuotationReason: o.noQuotationReason }))
-        throw fail.bad('No quotation is attached and no reason is recorded.', 'Attach a quotation or record why no quotation was obtained.');
+      const internalEstimates = await this.prisma.estimate.count({ where: { orderId: o.id } });
+      if (!quotationGateOk({ vendorQuotations: quoteFiles, entityQuotations: linked, internalEstimates, noQuotationReason: o.noQuotationReason }))
+        throw fail.bad('Make the internal estimate first.', 'Use "Make" under Purchase file, attach a quotation, or note why there is none.');
     }
     await this.prisma.order.update({ where: { id }, data: { status: 'PENDING_APPROVAL', submittedAt: new Date() } });
     await this.audit.log(u, 'SUBMIT', 'Order', id, { status: o.status }, { status: 'PENDING_APPROVAL' });

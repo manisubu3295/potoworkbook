@@ -64,15 +64,17 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   await page.waitForSelector('text=/Bill checked|Possible duplicate bill/');
   const different = page.getByRole('dialog').getByRole('button', { name: /different bill/i });
   if (await different.isVisible().catch(() => false)) await different.click();
-  await page.getByRole('link', { name: 'Next: quotations' }).click();
+  await page.getByRole('link', { name: 'Next: estimate' }).click();
 
-  // 5. quotation step: a reason, then the PO
-  await expect(page.getByText('Quotations from stores')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create Purchase Order' })).toBeDisabled();
-  await page.getByLabel('Reason').fill('Emergency purchase at site; only one timber depot nearby');
-  await page.getByRole('button', { name: 'Save reason' }).click();
-  await expect(page.getByText('Quotation step done')).toBeVisible();
-  await page.getByRole('button', { name: 'Create Purchase Order' }).click();
+  // 5. internal estimate from the bill's items, then the PO
+  await expect(page.getByRole('heading', { name: 'Internal estimate' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create purchase order' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Make internal estimate' }).click();
+  await page.waitForURL(/\/estimates\/[^/]+$/);
+  await expect(page.getByText(/AVTM\/EST\/\d\d-\d\d\/\d{4}/).first()).toBeVisible();
+  await page.getByRole('link', { name: 'Done' }).click();
+  await expect(page.getByText('Ready for the purchase order')).toBeVisible();
+  await page.getByRole('button', { name: 'Create purchase order' }).click();
   await page.waitForURL(/\/orders\/[^/]+$/);
   const orderId = page.url().split('/').pop()!;
 
@@ -99,12 +101,15 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   await page.waitForURL(/\/workbook\?orderId=/);
   await expect(page.getByText(number).filter({ visible: true }).first()).toBeVisible();
 
-  // 9. purchase file: one PDF with cover, quotations page, PO, bill and workbook entries
+  // 9. purchase file: one PDF with cover, estimate, quotations page, PO, bill and workbook entries
   const pf = await page.request.get(`/api/orders/${orderId}/purchase-file.pdf`);
   expect(pf.status()).toBe(200);
   const buf = await pf.body();
   expect(buf.subarray(0, 4).toString()).toBe('%PDF');
-  expect((await PDFDocument.load(buf)).getPageCount()).toBeGreaterThanOrEqual(5);
+  expect((await PDFDocument.load(buf)).getPageCount()).toBeGreaterThanOrEqual(6);
+  // and one Excel with the bill, estimate, order and workbook
+  const fx = await page.request.get(`/api/orders/${orderId}/purchase-file.xlsx`);
+  expect((await fx.body()).subarray(0, 2).toString()).toBe('PK');
 
   // 10. workbook report PDF and Excel for this order
   const rep = await page.request.get(`/api/workbook/report.pdf?orderId=${orderId}`);

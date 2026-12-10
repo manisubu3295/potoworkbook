@@ -316,7 +316,7 @@ export function StatusBadge({ status }: { status: string }) {
 
 /** Guided steps: Upload, Check bill, Quotation, Order, Done. */
 export function Stepper({ step }: { step: 0 | 1 | 2 | 3 | 4 }) {
-  const steps = ['Upload', 'Check bill', 'Quotation', 'Order', 'Done'];
+  const steps = ['Upload', 'Check bill', 'Estimate', 'Order', 'Done'];
   return (
     <nav aria-label="Progress" className="mb-5">
       <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-navy-50">

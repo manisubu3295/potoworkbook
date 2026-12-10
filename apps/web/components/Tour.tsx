@@ -6,10 +6,10 @@ import { useSession } from '@/lib/session';
 import { Button, Modal } from './ui';
 
 const STEPS = [
-  { icon: Camera, title: 'Scan the bill', body: 'Tap "Scan bill". Take a photo or choose the PDF the site sent. Pick the district and site once; we remember them.' },
-  { icon: ListChecks, title: 'Check what we read', body: 'Fields that need a look are outlined in amber. Everything else is quiet. Fix anything, or tap "Accept all clean fields".' },
-  { icon: FileCheck2, title: 'Create the PO or WO', body: 'One tap carries the vendor, site, lines and GST into a draft order. Every field stays editable.' },
-  { icon: CheckSquare, title: 'Approve and export', body: 'An Admin approves; the district-wise number is given then. Export the whole purchase file as one PDF.' },
+  { icon: Camera, title: 'Add the bill', body: 'Pick the site, then take a photo of the bill or choose the PDF.' },
+  { icon: ListChecks, title: 'Check it', body: 'Anything we were unsure of is marked in orange. Correct it if needed and save.' },
+  { icon: FileCheck2, title: 'Estimate, then order', body: 'Make the internal estimate from the bill, then the PO or WO. You can change any line.' },
+  { icon: CheckSquare, title: 'Approve and download', body: 'Once approved, the order gets its number. Download everything as one PDF or one Excel.' },
 ];
 
 /** Short first-login tour. */

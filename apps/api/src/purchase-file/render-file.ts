@@ -119,7 +119,7 @@ export function noQuotationHtml(o: { letterhead: Letterhead; template: TemplateC
   return `${base(o.template)}
 ${head(o.letterhead)}
 <div class="title">QUOTATIONS</div>
-<div class="box"><b>No quotation obtained.</b><br>Reason recorded: ${o.reason ? nl(o.reason) : '<i>none recorded</i>'}</div>
+<div class="box"><b>No store quotation attached.</b>${o.reason ? `<br>Reason: ${nl(o.reason)}` : ''}</div>
 ${
   o.requests.length
     ? `<h2>Quotation requests sent</h2><table class="grid"><thead><tr><th>#</th><th>Store</th><th>Sent by</th><th>Date</th></tr></thead><tbody>${o.requests

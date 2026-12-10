@@ -23,7 +23,8 @@ interface EstimateResponse {
   content: EntityQuotationContent;
   editable: boolean;
   label: string;
-  order: { id: string; type: 'PO' | 'WO'; status: string; number: string | null; revision: number };
+  order: { id: string; type: 'PO' | 'WO'; status: string; number: string | null; revision: number } | null;
+  billId: string | null;
 }
 
 export default function EstimatePage() {
@@ -48,11 +49,12 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
   };
   const editable = e.editable;
   const totals = totalsOf(c as any);
-  const orderNo = e.order.number ? `${e.order.number}${e.order.revision ? `-R${e.order.revision}` : ''}` : `the ${e.order.type} draft`;
+  const orderNo = e.order ? (e.order.number ? `${e.order.number}${e.order.revision ? `-R${e.order.revision}` : ''}` : `the ${e.order.type} draft`) : 'the purchase';
+  const back = e.order ? `/orders/${e.order.id}` : `/purchases/${e.billId}`;
 
   return (
     <div className="mx-auto max-w-4xl pb-32">
-      <Link href={`/orders/${e.order.id}`} className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
+      <Link href={back} className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
         <ChevronLeft className="h-4 w-4" /> Back to {orderNo}
       </Link>
       <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
@@ -161,8 +163,8 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
             </p>
             <p className="text-lg font-semibold tabular-nums">{inr(totals.grandTotal)}</p>
           </div>
-          <Link href={`/orders/${e.order.id}`} className="btn-primary">
-            Back to the order
+          <Link href={back} className="btn-primary">
+            {e.order ? 'Back to the order' : 'Done'}
           </Link>
         </div>
       </div>

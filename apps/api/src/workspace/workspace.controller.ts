@@ -100,10 +100,11 @@ export class WorkspaceController {
       select: { id: true, status: true, vendorName: true, billNo: true, billDate: true, grandTotal: true, orderId: true, orderType: true, noQuotationReason: true, createdAt: true, duplicateOfId: true },
     });
     const billIds = bills.map((b) => b.id);
-    const [orders, vq, eq, pendingFiles, manualOrders] = await Promise.all([
+    const [orders, vq, eq, ests, pendingFiles, manualOrders] = await Promise.all([
       this.prisma.order.findMany({ where: { billId: { in: billIds } }, select: { id: true, billId: true, status: true, number: true, seqId: true, revision: true, type: true } }),
       this.prisma.bill.groupBy({ by: ['forBillId'], where: { forBillId: { in: billIds }, status: { in: ['REVIEWED', 'PO_CREATED'] } }, _count: { _all: true } }),
       this.prisma.quotation.findMany({ where: { billId: { in: billIds }, status: 'ISSUED' }, select: { billId: true } }),
+      this.prisma.estimate.findMany({ where: { billId: { in: billIds } }, select: { billId: true, number: true } }),
       this.prisma.sourceFile.findMany({
         where: { siteId: id, kind: 'BILL', status: { in: ['UPLOADED', 'EXTRACTING'] }, ...(t ? { OR: [{ orderType: t }, ...(t === 'PO' ? [{ orderType: null }] : [])] } : {}) },
         select: { id: true, originalName: true, progress: true, createdAt: true },
@@ -132,10 +133,12 @@ export class WorkspaceController {
       purchases: bills.map((b) => {
         const o = orders.find((x) => x.billId === b.id && x.status !== 'CANCELLED') ?? orders.find((x) => x.billId === b.id);
         const quotes = (vq.find((x) => x.forBillId === b.id)?._count._all ?? 0) + (eq.some((x) => x.billId === b.id) ? 1 : 0);
-        const step = b.status === 'NEEDS_REVIEW' || b.status === 'FAILED' || b.status === 'EXTRACTING' || b.status === 'UPLOADED' ? 'CHECK' : !o || o.status === 'CANCELLED' ? (quotes || b.noQuotationReason ? 'ORDER' : 'QUOTATION') : o.status;
+        const est = ests.find((x) => x.billId === b.id);
+        const step = b.status === 'NEEDS_REVIEW' || b.status === 'FAILED' || b.status === 'EXTRACTING' || b.status === 'UPLOADED' ? 'CHECK' : !o || o.status === 'CANCELLED' ? (quotes || est || b.noQuotationReason ? 'ORDER' : 'QUOTATION') : o.status;
         return {
           ...b,
           quotations: quotes,
+          estimateNo: est?.number ?? null,
           step,
           order: o ? { id: o.id, status: o.status, number: o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : null, draftRef: draftRef(o.seqId), type: o.type } : null,
         };
