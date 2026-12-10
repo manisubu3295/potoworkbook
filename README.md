@@ -38,6 +38,19 @@ npm run eval -w apps/api -- --refresh --ocr=google   # same, with Google Vision 
 docker compose exec extractor python -m pytest -q /app   # extractor unit tests (Vision mocked)
 ```
 
+End-to-end browser tests (scan to approved PO, workbook, purchase file; desktop and phone sizes) run against a running stack:
+
+```bash
+npm run test:e2e                                   # WEB_URL defaults to http://127.0.0.1:3000
+CHROME_PATH=/path/to/chrome npm run test:e2e       # use an installed Chromium instead of `npx playwright install`
+```
+
+They create their own test sites and approved orders, so run them on a development or staging database, never production.
+
+## Deploying
+
+See [docs/DEPLOY.md](docs/DEPLOY.md): Docker images for the API/worker and web, `infra/docker-compose.prod.yml` with HTTPS (Caddy) and daily backups kept 30 days, a staging override, and a security checklist. The usability test that must pass before release is in [docs/USABILITY-TEST.md](docs/USABILITY-TEST.md).
+
 Real client bills sit in `fixtures/files` on the developer's machine only. Their file names contain spaces, and `.gitignore` keeps them out of git. Tests that need them are skipped when they are absent.
 
 ## Reading bills
@@ -109,4 +122,13 @@ The app does not make quotations in a vendor's name, backdate any document, or m
 - **Phase 2:** done. Year and site entry, first-time site setup, the quotation step (organisation quotation, vendor quotation upload, request, no-quotation reason, comparison PDF), PO / WO editor, approval with numbering, amend and cancel with workbook re-sync, header templates with versioned designer and live preview, PDF, share link and attachments.
 - **Phase 3:** done. Internal Estimate (editable, real date, EST series), request-for-quotation PDF, Workbook screen (filters, totals, edit, Excel, report PDF), single purchase-file PDF and bulk export. Not yet verified: purchase files with HEIC or DOCX originals (they fall back to a note page if the page images cannot be made), and very large bulk exports.
 - **Phase 4:** done. Reports (PO / WO register by district, store-wise and site-wise spend, GST summary by rate and GSTIN, pending approvals, cancelled orders, bill reading by path), each on screen, in Excel and in PDF; Staff see their own orders only. Global search (order number, store, bill number, GSTIN, site, item text, amount and date ranges). Audit log screen with filters, before/after values and Excel export (Staff: own actions). Phone / browser push notifications when `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` are set, alongside the in-app and email ones. Not yet verified: push delivery to a real phone (needs keys and HTTPS).
-- **Phase 5:** pending (hardening, end-to-end tests, deployment files).
+- **Phase 5:** done, except the usability test with real staff. Playwright end-to-end tests (desktop and phone); production start-up check that refuses weak settings; database-aware health check; graceful shutdown; security headers on the web app; OpenAPI docs off in production unless `DOCS_ENABLED=true`; Dockerfiles for API/worker (with Chromium and Noto fonts) and web; production and staging compose files with HTTPS and daily backups; deployment guide.
+
+### Not verified before release
+
+- **Usability test** with 3 staff users (docs/USABILITY-TEST.md): needs real people on the staging server.
+- **Live services:** the Claude AI reader and Google Vision against their real APIs (no keys here), email sending, push to a real phone.
+- **Full production stack** started with `infra/docker-compose.prod.yml` on a server with a domain (the images were built and the API image run locally; Caddy's certificate step needs a real domain).
+- **Performance targets** (pages under 3 s on 4G, 50 concurrent users, 8-page bill under 3 minutes) have not been load-tested.
+- **Safari / iOS 15+** has not been tested; Chrome on desktop and a phone-sized viewport have.
+- HEIC and DOCX originals inside the purchase-file PDF.

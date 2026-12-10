@@ -19,3 +19,8 @@ storage-data/
 # real client documents stay on this machine (names contain spaces; synthetic fixtures do not)
 fixtures/files/* *
 fixtures/analyzed/* *
+
+# deployment secrets and backups stay on the server
+infra/.env.production
+infra/.env.staging
+infra/backups/

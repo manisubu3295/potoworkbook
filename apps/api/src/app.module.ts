@@ -1,14 +1,14 @@
-import { Controller, Get, Module } from '@nestjs/common';
+import { Controller, Get, Module, ServiceUnavailableException } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { SkipThrottle, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuditModule } from './audit/audit.module';
 import { AuthController } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
 import { config } from './common/config';
 import { Public } from './common/decorators';
-import { PrismaModule } from './common/prisma.service';
+import { PrismaModule, PrismaService } from './common/prisma.service';
 import { MastersController } from './masters/masters.controller';
 import { SettingsModule } from './masters/settings.service';
 import { NumberingModule } from './numbering/numbering.module';
@@ -18,10 +18,19 @@ import { FEATURE_MODULES } from './features';
 
 @Controller()
 class HealthController {
+  constructor(private prisma: PrismaService) {}
+
+  /** Liveness and readiness: the database must answer. Used by Docker and the load balancer. */
   @Public()
+  @SkipThrottle()
   @Get('health')
-  health() {
-    return { ok: true, time: new Date().toISOString() };
+  async health() {
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+      return { ok: true, db: true, time: new Date().toISOString() };
+    } catch {
+      throw new ServiceUnavailableException({ ok: false, db: false, message: 'The database is not answering.' });
+    }
   }
 }
 

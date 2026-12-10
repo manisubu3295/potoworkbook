@@ -1,0 +1,12 @@
+# Staging overrides: use together with docker-compose.prod.yml and infra/.env.staging, for example
+#   docker compose -f infra/docker-compose.prod.yml -f infra/docker-compose.staging.yml --env-file infra/.env.staging up -d --build
+# Differences: its own project name and volumes, OpenAPI docs on, shorter backup retention.
+name: pow-staging
+
+services:
+  api:
+    environment:
+      DOCS_ENABLED: "true"
+  backup:
+    environment:
+      BACKUP_KEEP_DAYS: "7"

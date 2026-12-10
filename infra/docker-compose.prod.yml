@@ -1,0 +1,138 @@
+# Production stack on one server (India region). Run from the repository root:
+#   cp infra/.env.production.example infra/.env.production   # fill every value
+#   docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.production up -d --build
+#   docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.production exec api npm run seed -w apps/api   # first time only
+# Staging: add -f infra/docker-compose.staging.yml and use infra/.env.staging.
+name: pow-prod
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://pow:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/pow
+  REDIS_URL: redis://redis:6379
+  EXTRACTOR_URL: http://extractor:8090
+  EXTRACTOR_TOKEN: ${EXTRACTOR_TOKEN:?set EXTRACTOR_TOKEN}
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+  JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-480}
+  WEB_ORIGIN: https://${DOMAIN:?set DOMAIN}
+  PUBLIC_WEB_URL: https://${DOMAIN}
+  API_PUBLIC_URL: https://${DOMAIN}/api
+  STORAGE_DRIVER: ${STORAGE_DRIVER:-s3}
+  LOCAL_STORAGE_DIR: /data/files
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_REGION: ${S3_REGION:-ap-south-1}
+  S3_BUCKET: ${S3_BUCKET:-pow-files}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+  S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+  SIGNED_URL_TTL_SECONDS: ${SIGNED_URL_TTL_SECONDS:-300}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  SMTP_URL: ${SMTP_URL:-}
+  MAIL_FROM: ${MAIL_FROM:-PO Workbook <no-reply@example.org>}
+  VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+  VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+  VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.org}
+  SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?set SEED_ADMIN_EMAIL}
+  SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?set SEED_ADMIN_PASSWORD}
+  DOCS_ENABLED: ${DOCS_ENABLED:-false}
+  TZ: Asia/Kolkata
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: pow
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pow"]
+      interval: 10s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 20
+
+  extractor:
+    build: ../services/extractor
+    restart: unless-stopped
+    environment:
+      EXTRACTOR_TOKEN: ${EXTRACTOR_TOKEN}
+      OCR_ENGINE: ${OCR_ENGINE:-tesseract}
+      GOOGLE_VISION_API_KEY: ${GOOGLE_VISION_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8090/health')"]
+      interval: 30s
+      retries: 10
+
+  api:
+    build: { context: .., dockerfile: apps/api/Dockerfile }
+    restart: unless-stopped
+    environment: *app-env
+    volumes: [filedata:/data/files]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      extractor: { condition: service_started }
+
+  worker:
+    build: { context: .., dockerfile: apps/api/Dockerfile }
+    restart: unless-stopped
+    command: ["node", "apps/api/dist/worker.js"]
+    environment: *app-env
+    volumes: [filedata:/data/files]
+    healthcheck: { disable: true }
+    depends_on:
+      api: { condition: service_healthy }
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args: { API_URL: "http://api:4000" }
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+
+  # HTTPS (Let's Encrypt certificates are obtained and renewed automatically) and HTTP -> HTTPS
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [web]
+
+  # Daily database and file backups at 01:30 IST, kept 30 days. Copy /backups off the server as well.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      TZ: Asia/Kolkata
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+      - filedata:/data/files:ro
+    entrypoint: ["/bin/sh", "-c", "echo '30 1 * * * /bin/sh /backup.sh >> /backups/backup.log 2>&1' | crontab - && crond -f -l 8"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:
+  filedata:
+  caddydata:
+  caddyconfig:

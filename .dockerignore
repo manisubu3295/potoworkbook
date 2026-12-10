@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/.next
+**/storage-data
+**/test-results
+**/playwright-report
+**/*.log
+**/.env
+**/.env.*
+!**/.env.example
+infra/backups
+fixtures/files
+fixtures/analyzed
+.git

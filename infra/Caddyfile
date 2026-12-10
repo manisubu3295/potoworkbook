@@ -1,0 +1,13 @@
+{$DOMAIN} {
+	encode gzip zstd
+	# uploads of up to 20 files of 25 MB each
+	request_body {
+		max_size 520MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	# the web app proxies /api to the API itself, so the session cookie stays first-party
+	reverse_proxy web:3000
+}

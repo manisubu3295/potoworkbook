@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { assertProductionConfig } from './common/production-check';
 import { Worker } from 'bullmq';
 import { AppModule } from './app.module';
 import { PipelineService } from './extraction/pipeline.service';
@@ -8,6 +9,7 @@ import { EXTRACTION_QUEUE, redisConnection } from './extraction/queue.service';
 
 /** Background worker: reads bills (rules, OCR, AI). Run several for throughput. */
 async function main() {
+  assertProductionConfig();
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['log', 'warn', 'error'] });
   const pipeline = app.get(PipelineService);
   const log = new Logger('Worker');
