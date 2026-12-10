@@ -11,6 +11,7 @@ let entityId: string;
 let tv: { id: string };
 let siteId: string;
 let staff: { id: string; token: string };
+let admin: { id: string; token: string };
 let viewer: { id: string; token: string };
 let orderId: string;
 let billId: string;
@@ -74,6 +75,7 @@ beforeAll(async () => {
   const site = await ctx.http().post('/sites').set(auth(ctx.adminToken)).send({ name: `Tiruvallur School ${Date.now()}`, districtId: tv.id });
   siteId = site.body.id;
   staff = await makeUser(ctx, 'STAFF', ['TV']);
+  admin = await makeUser(ctx, 'ADMIN', ['TV']);
   viewer = await makeUser(ctx, 'VIEWER', ['TV']);
 
   // items list + two quotations really received from stores, then the PO, approved
@@ -108,6 +110,33 @@ describe('internal estimate', () => {
     const html = await ctx.http().get(`/estimates/${e.body.id}/preview`).set(auth(staff.token));
     expect(html.text).toMatch(/INTERNAL, NOT A VENDOR QUOTATION/);
     expect(html.text).toMatch(/Rates as per items list/);
+  });
+
+  it('prints the header typed on it, with no logo; an admin can keep it for new estimates', async () => {
+    const e = await ctx.http().post(`/orders/${orderId}/estimate`).set(auth(staff.token)).send({ marginPct: 3 });
+    const g = await ctx.http().get(`/estimates/${e.body.id}`).set(auth(staff.token));
+    expect(g.body.defaultHeader.orgName).toBeTruthy();
+    const header = { orgName: 'Test Header Org', trustLine: 'Run by the test', address: '1 Test Road\nArani 632301', phones: '04173 222333', email: 'est@example.org', gstin: '33AAAAA0000A1Z5' };
+    // staff may type it, but not make it the default
+    expect((await ctx.http().put(`/estimates/${e.body.id}`).set(auth(staff.token)).send({ content: { ...g.body.content, header }, saveHeaderAsDefault: true })).status).toBe(403);
+    expect((await ctx.http().put(`/estimates/${e.body.id}`).set(auth(staff.token)).send({ content: { ...g.body.content, header } })).status).toBe(200);
+    const html = (await ctx.http().get(`/estimates/${e.body.id}/preview`).set(auth(staff.token))).text;
+    expect(html).toMatch(/Test Header Org/);
+    expect(html).toMatch(/Run by the test/);
+    expect(html).toMatch(/04173 222333/);
+    expect(html).not.toMatch(/<img /);
+    // never a store's name or GSTIN (section 9)
+    await ctx.prisma.vendor.upsert({ where: { gstin: '33BBBBB1111B1Z5' }, create: { name: 'Test Store Traders', gstin: '33BBBBB1111B1Z5' }, update: {} });
+    for (const bad of [{ ...header, orgName: 'test store traders' }, { ...header, gstin: '33BBBBB1111B1Z5' }]) {
+      const r = await ctx.http().put(`/estimates/${e.body.id}`).set(auth(staff.token)).send({ content: { ...g.body.content, header: bad } });
+      expect(r.status).toBe(400);
+      expect(r.body.message).toMatch(/Test Store Traders/);
+    }
+    expect((await ctx.http().put(`/estimates/${e.body.id}`).set(auth(admin.token)).send({ content: { ...g.body.content, header }, saveHeaderAsDefault: true })).status).toBe(200);
+    const e2 = await ctx.http().post(`/orders/${orderId}/estimate`).set(auth(staff.token)).send({ marginPct: 4 });
+    const g2 = await ctx.http().get(`/estimates/${e2.body.id}`).set(auth(staff.token));
+    expect(g2.body.defaultHeader.orgName).toBe('Test Header Org');
+    expect((await ctx.http().get(`/estimates/${e2.body.id}/preview`).set(auth(staff.token))).text).toMatch(/Test Header Org/);
   });
 });
 
@@ -200,7 +229,10 @@ describe('purchase file PDF', () => {
     expect(doc.getPageCount()).toBeGreaterThanOrEqual(10);
     const job = await ctx.prisma.exportJob.findFirstOrThrow({ where: { kind: 'PURCHASE_FILE', params: { path: ['orderId'], equals: orderId } }, orderBy: { createdAt: 'desc' } });
     const titles = (job.params as any).sections.map((s: any) => s.title);
+    // one section per estimate (the header test made two more)
     expect(titles).toEqual([
+      'Internal Estimate',
+      'Internal Estimate',
       'Internal Estimate',
       'Store quotation 1: original',
       'Store quotation 1: checked data',

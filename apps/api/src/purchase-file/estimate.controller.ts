@@ -10,7 +10,8 @@ import { PrismaService } from '../common/prisma.service';
 import { assertDistrict } from '../common/scope';
 import { contentTotals, dec, DocumentsService } from '../documents/documents.service';
 import { renderDocumentHtml, RenderDoc } from '../documents/render';
-import { sanitizeQuotationContent } from '../documents/sanitize';
+import { estimateHeader, sanitizeQuotationContent } from '../documents/sanitize';
+import { SettingsService } from '../masters/settings.service';
 import { NumberingService } from '../numbering/numbering.service';
 
 /**
@@ -50,7 +51,7 @@ export function ratesLabel(c: { pricing?: { basis?: string; marginPct?: number |
 @ApiTags('estimates')
 @Controller()
 export class EstimateController {
-  constructor(private prisma: PrismaService, private docs: DocumentsService, private numbering: NumberingService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private docs: DocumentsService, private numbering: NumberingService, private audit: AuditService, private settings: SettingsService) {}
 
   private async order(u: AuthUser, orderId: string) {
     const o = await this.prisma.order.findUnique({ where: { id: orderId } });
@@ -126,8 +127,11 @@ export class EstimateController {
   @Get('estimates/:id')
   async get(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     const { e, o } = await this.load(u, id);
+    const owner = o ?? (e.billId ? await this.prisma.bill.findUniqueOrThrow({ where: { id: e.billId } }) : null);
+    const header = owner ? await defaultEstimateHeader(this.prisma, this.docs, this.settings, owner.entityId, owner.districtId) : null;
     return {
       ...e,
+      defaultHeader: header,
       editable: this.editable(u, o?.status ?? null),
       order: o && { id: o.id, type: o.type, status: o.status, number: o.number, revision: o.revision, siteId: o.siteId },
       billId: e.billId,
@@ -144,7 +148,7 @@ export class EstimateController {
 
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Put('estimates/:id')
-  async update(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { content: any }) {
+  async update(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { content: any; saveHeaderAsDefault?: boolean }) {
     const { e, o } = await this.load(u, id);
     if (!this.editable(u, o?.status ?? null)) throw fail.forbidden('This estimate can no longer be edited.');
     const prev = e.content as unknown as EntityQuotationContent;
@@ -156,10 +160,38 @@ export class EstimateController {
       if (asked < made) throw fail.bad(`The estimate date cannot be before ${displayDate(made)}, the day it was made.`, 'For an earlier date, fill in the reference line and reference date instead.');
       content.estimateDate = asked === made ? null : asked;
     } else content.estimateDate = null;
+    if (content.header) await this.notAStore(content.header, o?.billId ?? e.billId);
     const totals = contentTotals(content);
     const updated = await this.prisma.estimate.update({ where: { id }, data: { content: content as any, title: content.title, grandTotal: dec(totals.grandTotal) } });
     await this.audit.log(u, 'EDIT', 'Estimate', id, { grandTotal: e.grandTotal, content: prev }, { grandTotal: updated.grandTotal, content });
+    if (body.saveHeaderAsDefault && content.header) {
+      if (!isAdmin(u)) throw fail.forbidden('Only an admin can change the default estimate header.');
+      const owner = o ?? (await this.prisma.bill.findUniqueOrThrow({ where: { id: e.billId! } }));
+      const key = `estimateHeader:${owner.entityId}`;
+      const before = await this.settings.get<any>(key, null);
+      await this.settings.set(key, content.header);
+      await this.audit.log(u, 'EDIT', 'Setting', key, before, content.header);
+    }
     return { ok: true, updatedAt: updated.updatedAt, grandTotal: updated.grandTotal };
+  }
+
+  /**
+   * The estimate is the organisation's own document: its header may not carry a store's name or GSTIN
+   * (integrity rule, section 9: never generate documents in a vendor's name, GSTIN or letterhead).
+   */
+  private async notAStore(h: NonNullable<EntityQuotationContent['header']>, billId: string | null) {
+    const norm = (v: string | null | undefined) => (v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const gstin = norm(h.gstin);
+    const name = norm(h.orgName);
+    const bill = billId ? await this.prisma.bill.findUnique({ where: { id: billId } }) : null;
+    const vendors = await this.prisma.vendor.findMany({
+      where: { OR: [...(gstin ? [{ gstin }] : []), ...(h.orgName ? [{ name: { equals: h.orgName.trim(), mode: 'insensitive' as const } }] : [])] },
+      take: 1,
+    });
+    const hit =
+      vendors[0]?.name ??
+      (bill && ((gstin && norm(bill.vendorGstin) === gstin) || (name && norm(bill.vendorName) === name)) ? bill.vendorName : null);
+    if (hit) throw fail.bad(`The header cannot carry the name or GSTIN of the store ${hit}.`, 'An internal estimate is issued by your own organisation. Use its name, address and GSTIN.');
   }
 
   @Get('estimates/:id/preview')
@@ -194,8 +226,10 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     prisma.site.findUniqueOrThrow({ where: { id: owner.siteId } }),
   ]);
   const cfg = (await docs.templateFor(owner.entityId)).config;
-  const lh = await docs.letterhead(entity, cfg, district);
   const c = e.content as unknown as EntityQuotationContent;
+  // the header is typed by the user; no logo on estimates
+  const h = c.header?.orgName || c.header?.address ? c.header : await defaultEstimateHeader(prisma, docs, new SettingsService(prisma as any), owner.entityId, owner.districtId);
+  const lh = { orgName: h!.orgName || entity.name, trustLine: h!.trustLine, address: h!.address, phones: h!.phones, email: h!.email, gstin: h!.gstin, logoDataUrl: null };
   const totals = contentTotals(c);
   const orderNo = o?.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : null;
   const doc: RenderDoc = {
@@ -229,6 +263,18 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   };
   const num = e.number ?? 'Estimate';
   return { html: renderDocumentHtml(doc), fileName: `Estimate-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Internal estimate ${num}` };
+}
+
+/** Header new estimates start with: the saved default for the organisation, else its letterhead details. */
+export async function defaultEstimateHeader(prisma: PrismaService, docs: DocumentsService, settings: SettingsService, entityId: string, districtId: string) {
+  const saved = estimateHeader(await settings.get<any>(`estimateHeader:${entityId}`, null));
+  if (saved) return saved;
+  const [entity, district] = await Promise.all([
+    prisma.entity.findUniqueOrThrow({ where: { id: entityId } }),
+    prisma.district.findUniqueOrThrow({ where: { id: districtId } }),
+  ]);
+  const lh = await docs.letterhead(entity, (await docs.templateFor(entityId)).config, district);
+  return { orgName: lh.orgName, trustLine: lh.trustLine ?? null, address: lh.address ?? null, phones: lh.phones ?? null, email: lh.email ?? null, gstin: lh.gstin ?? null };
 }
 
 function estimateContent(

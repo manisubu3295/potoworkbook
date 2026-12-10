@@ -98,10 +98,25 @@ export function sanitizeOrderContent(c: any, prev?: OrderContent): OrderContent 
   };
 }
 
+/** The typed estimate header; null when nothing is filled in. */
+export function estimateHeader(h: any): EntityQuotationContent['header'] {
+  if (!h || typeof h !== 'object') return null;
+  const out = {
+    orgName: str(h.orgName, 200) ?? '',
+    trustLine: str(h.trustLine, 300),
+    address: str(h.address, 600),
+    phones: str(h.phones, 200),
+    email: str(h.email, 200),
+    gstin: str(h.gstin, 20),
+  };
+  return Object.values(out).some((v) => v) ? out : null;
+}
+
 export function sanitizeQuotationContent(c: any, prev: EntityQuotationContent): EntityQuotationContent {
   if (!c || typeof c !== 'object') throw fail.bad('The quotation content is missing.');
   return {
     title: String(c.title ?? prev.title ?? 'QUOTATION').slice(0, 120),
+    header: estimateHeader(c.header),
     to: party(c.to),
     subject: str(c.subject, 500),
     referenceText: str(c.referenceText, 500),

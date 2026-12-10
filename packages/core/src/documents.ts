@@ -53,8 +53,20 @@ export interface OrderContent {
 }
 
 /** Quotation issued by one of the client's own entities (letterhead and GSTIN from the Entity master). */
+/** Header printed at the top of an internal estimate; every line is typed by the user (no logo). */
+export interface EstimateHeader {
+  orgName: string;
+  trustLine?: string | null;
+  address?: string | null;
+  phones?: string | null;
+  email?: string | null;
+  gstin?: string | null;
+}
+
 export interface EntityQuotationContent {
   title: string;
+  /** Estimate header; when missing, the saved default header (or the organisation's details) is used */
+  header?: EstimateHeader | null;
   /** Recipient block (the entity that will issue the PO/WO); editable text */
   to: { name: string; address?: string | null; gstin?: string | null };
   subject?: string | null;

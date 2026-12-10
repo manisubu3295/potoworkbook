@@ -6,8 +6,8 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import useSWR from 'swr';
 import { displayDate, toLocalIso } from '@pow/core';
-import type { EntityQuotationContent } from '@pow/core';
-import { fetcher } from '@/lib/api';
+import type { EntityQuotationContent, EstimateHeader } from '@pow/core';
+import { api, fetcher } from '@/lib/api';
 import { saveLabel, useAutosave } from '@/lib/autosave';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
@@ -25,6 +25,7 @@ interface EstimateResponse {
   label: string;
   order: { id: string; type: 'PO' | 'WO'; status: string; number: string | null; revision: number } | null;
   billId: string | null;
+  defaultHeader: EstimateHeader | null;
 }
 
 export default function EstimatePage() {
@@ -92,8 +93,9 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
         </div>
       ) : (
         <div className="mt-4 space-y-5">
+          <HeaderCard e={e} c={c} setC={setC} editable={editable} isAdmin={me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN'} />
           <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Estimate">
-            <Field label="Date" help={`Can be ${displayDate(e.createdAt)} (the day it was made) or later. For an earlier date, use the reference date below.`}>
+            <Field label="Date">
               <input
                 className="input"
                 type="date"
@@ -188,5 +190,59 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
         </div>
       </div>
     </div>
+  );
+}
+
+const HEADER_FIELDS: { key: keyof EstimateHeader; label: string; help?: string; multi?: boolean; wide?: boolean }[] = [
+  { key: 'orgName', label: 'Name', help: 'Printed large at the top', wide: true },
+  { key: 'trustLine', label: 'Line under the name', help: 'For example: Managed by …', wide: true },
+  { key: 'address', label: 'Address', multi: true, wide: true },
+  { key: 'phones', label: 'Phone' },
+  { key: 'email', label: 'Email' },
+  { key: 'gstin', label: 'GSTIN' },
+];
+
+/** The estimate's header: every line typed here, no logo. Admins can keep it for new estimates. */
+function HeaderCard({ e, c, setC, editable, isAdmin }: { e: EstimateResponse; c: EntityQuotationContent; setC: (p: Partial<EntityQuotationContent>) => void; editable: boolean; isAdmin: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const h: EstimateHeader = c.header ?? e.defaultHeader ?? { orgName: '' };
+  const set = (k: keyof EstimateHeader, v: string) => setC({ header: { ...h, [k]: v || (k === 'orgName' ? '' : null) } });
+  const keep = async () => {
+    setBusy(true);
+    try {
+      await api(`/estimates/${e.id}`, { method: 'PUT', json: { content: { ...c, header: h }, saveHeaderAsDefault: true } });
+      toast.ok('New estimates will start with this header.');
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card p-4" aria-label="Header">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-semibold text-ink">Header</h2>
+          <p className="text-sm text-ink-muted">Printed at the top of this estimate. No logo.</p>
+        </div>
+        {editable && isAdmin && (
+          <Button variant="secondary" onClick={keep} disabled={busy || !h.orgName}>
+            Use for new estimates
+          </Button>
+        )}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {HEADER_FIELDS.map((f) => (
+          <Field key={f.key} label={f.label} help={f.help} className={f.wide ? 'sm:col-span-3' : undefined}>
+            {f.multi ? (
+              <textarea className="input min-h-[56px]" value={h[f.key] ?? ''} readOnly={!editable} onChange={(ev) => set(f.key, ev.target.value)} />
+            ) : (
+              <input className="input" value={h[f.key] ?? ''} readOnly={!editable} onChange={(ev) => set(f.key, ev.target.value)} />
+            )}
+          </Field>
+        ))}
+      </div>
+    </section>
   );
 }
