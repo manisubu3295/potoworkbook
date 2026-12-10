@@ -191,7 +191,7 @@ export function workbookHtml(o: {
   landscape?: boolean;
 }) {
   const sum = (k: 'taxable' | 'gstAmount' | 'total') => o.rows.reduce((a, r) => a + r[k], 0);
-  const cols = 11 + (o.showSite ? 1 : 0);
+  const cols = 12 + (o.showSite ? 1 : 0);
   return `${base(o.template, '', o.landscape)}
 ${head(o.letterhead)}
 <div class="title">${esc(o.title)}</div>

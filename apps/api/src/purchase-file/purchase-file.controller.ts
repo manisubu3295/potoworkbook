@@ -11,6 +11,8 @@ import { PrismaService } from '../common/prisma.service';
 import { assertDistrict, districtWhere } from '../common/scope';
 import { StorageService } from '../storage/storage.service';
 import { PurchaseFileService } from './purchase-file.service';
+import { purchaseReportsXlsx } from './reports-excel';
+import { DocumentsService } from '../documents/documents.service';
 
 const MAX_BULK = 100;
 
@@ -20,7 +22,48 @@ const MAX_BULK = 100;
 export class PurchaseFileController {
   private log = new Logger('PurchaseFile');
 
-  constructor(private prisma: PrismaService, private files: PurchaseFileService, private storage: StorageService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private files: PurchaseFileService, private storage: StorageService, private audit: AuditService, private docs: DocumentsService) {}
+
+  /** The order of a purchase (bill), for the four reports. */
+  private async orderFor(u: AuthUser, kind: 'order' | 'bill', id: string) {
+    if (kind === 'order') {
+      const o = await this.prisma.order.findUnique({ where: { id } });
+      if (!o) throw fail.notFound('The order');
+      assertDistrict(u, o.districtId);
+      return o;
+    }
+    const b = await this.prisma.bill.findUnique({ where: { id } });
+    if (!b || b.kind !== 'BILL') throw fail.notFound('The purchase');
+    assertDistrict(u, b.districtId);
+    const o = b.orderId ? await this.prisma.order.findUnique({ where: { id: b.orderId } }) : null;
+    if (!o) throw fail.bad('The PO or WO is not made yet.', 'Make the estimate and create the order first; the four reports need it.');
+    return o;
+  }
+
+  /**
+   * The four reports of one purchase in one PDF: internal estimate(s), the bill, the PO/WO and the workbook
+   * rows, each with the letterhead and a footer with page numbers.
+   */
+  @Get(['orders/:id/reports.pdf', 'purchases/:billId/reports.pdf'])
+  async reportsPdf(@CurrentUser() u: AuthUser, @Param('id') id: string | undefined, @Param('billId') billId: string | undefined, @Res() res: Response) {
+    const o = await this.orderFor(u, id ? 'order' : 'bill', (id ?? billId)!);
+    const f = await this.files.build(o.id, { reports: true });
+    await this.audit.log(u, 'EXPORT', 'Order', o.id, null, { format: 'reports-pdf', sections: f.sections.map((s) => s.title) });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${f.fileName}"`);
+    res.send(f.pdf);
+  }
+
+  /** The same four reports as one Excel file, one sheet each, laid out like the printed documents. */
+  @Get(['orders/:id/reports.xlsx', 'purchases/:billId/reports.xlsx'])
+  async reportsXlsx(@CurrentUser() u: AuthUser, @Param('id') id: string | undefined, @Param('billId') billId: string | undefined, @Res() res: Response) {
+    const o = await this.orderFor(u, id ? 'order' : 'bill', (id ?? billId)!);
+    const x = await purchaseReportsXlsx(this.prisma, this.docs, o.id);
+    await this.audit.log(u, 'EXPORT', 'Order', o.id, null, { format: 'reports-xlsx' });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${x.fileName}"`);
+    res.send(x.buf);
+  }
 
   @Get('orders/:id/purchase-file.pdf')
   async one(@CurrentUser() u: AuthUser, @Param('id') id: string, @Res() res: Response, @Query('download') download?: string) {

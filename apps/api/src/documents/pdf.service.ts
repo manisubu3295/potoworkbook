@@ -35,6 +35,13 @@ export class PdfService implements OnModuleDestroy {
     try {
       const page = await ctx.newPage();
       await page.setContent(html, { waitUntil: 'load' });
+      // the fonts are embedded as data URLs; make sure every face (regular, bold, Tamil) is decoded before
+      // printing, or text in a face that is still loading comes out blank
+      await page.evaluate(async () => {
+        const fonts = (document as any).fonts;
+        await Promise.all([...fonts].map((f: any) => f.load().catch(() => undefined)));
+        await fonts.ready;
+      });
       const esc = (s: string) => s.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]!);
       const pdf = await page.pdf({
         format: (opts.paper as any) ?? 'A4',

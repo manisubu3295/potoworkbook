@@ -197,6 +197,8 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     ],
     party: { label: 'For', name: c.to?.name ?? site.name, address: c.to?.address },
     subject: c.subject,
+    referenceText: c.referenceText,
+    referenceDate: c.referenceDate,
     lines: c.lines ?? [],
     charges: c.charges ?? [],
     totals,

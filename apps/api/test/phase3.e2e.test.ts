@@ -263,6 +263,24 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     expect(wb.getWorksheet('Bill items')!.rowCount).toBe(1 + 2 + 1);
     expect(wb.getWorksheet('Internal estimate items')!.rowCount).toBe(1 + 2 + 2);
 
+    // the four reports of this purchase: PDF (estimates, bill, order, workbook; no cover, no quotation page)
+    const fp = await ctx.http().get(`/purchases/${b.id}/reports.pdf`).set(auth(viewer.token)).buffer(true).parse(binary);
+    expect(fp.status).toBe(200);
+    expect((await PDFDocument.load(fp.body)).getPageCount()).toBeGreaterThanOrEqual(6);
+    const fx = await ctx.http().get(`/orders/${o.body.id}/reports.xlsx`).set(auth(viewer.token)).buffer(true).parse(binary);
+    const four = new ExcelJS.Workbook();
+    await four.xlsx.load(fx.body);
+    expect(four.worksheets.map((w) => w.name)).toEqual(['Estimate 1', 'Estimate 2', 'Bill', 'Purchase order', 'Workbook']);
+    const est2 = four.getWorksheet('Estimate 2')!;
+    const cells = (ws: any) => { const out: string[] = []; ws.eachRow((r: any) => r.eachCell((c: any) => out.push(String(c.value ?? '')))); return out.join(' | '); };
+    expect(cells(est2)).toMatch(/INTERNAL, NOT A VENDOR QUOTATION/);
+    expect(cells(est2)).toMatch(/Bill rate \+ 10%/);
+    expect(cells(est2)).toMatch(/Grand total/);
+    expect(est2.headerFooter.oddFooter).toMatch(/Page &P of &N/);
+    // a purchase without an order has no four reports yet
+    const nb = await itemsList();
+    expect((await ctx.http().get(`/purchases/${nb.id}/reports.pdf`).set(auth(staff.token))).status).toBe(400);
+
     const rp = await ctx.http().get(`/purchase-files/export.pdf?siteId=${siteId}`).set(auth(viewer.token)).buffer(true).parse(binary);
     expect(rp.status).toBe(200);
     expect(rp.body.subarray(0, 4).toString()).toBe('%PDF');

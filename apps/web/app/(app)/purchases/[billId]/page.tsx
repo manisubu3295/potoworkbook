@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { AlertTriangle, Building2, CheckCircle2, ChevronDown, ChevronLeft, FileDown, FileText, Loader2, Mail, MessageCircle, Pencil, Plus, Send, Upload } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCircle2, ChevronDown, ChevronLeft, FileDown, FileSpreadsheet, FileText, Loader2, Mail, MessageCircle, Pencil, Plus, Send, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -117,6 +117,21 @@ export default function PurchasePage() {
         <p className="mt-1 text-sm text-ink-muted">Made from the items on this bill, on your own letterhead. You can make more than one, each at its own rate.</p>
         <EstimateList estimates={data.estimates} createUrl={`/purchases/${billId}/estimate`} canCreate={editable && can('createDraft')} disabled={notChecked} onCreated={() => mutate()} />
       </section>
+
+      {data.order && (
+        <section className="card mt-4 flex flex-wrap items-center gap-3 p-4" aria-label="Reports">
+          <span className="min-w-0 flex-1">
+            <span className="h-section block">Reports</span>
+            <span className="text-sm text-ink-muted">Estimate, bill, {orderWord} and workbook in one file.</span>
+          </span>
+          <a href={`/api/purchases/${billId}/reports.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
+            <FileDown className="h-4 w-4" /> PDF
+          </a>
+          <a href={`/api/purchases/${billId}/reports.xlsx`} className="btn-secondary min-h-[44px]">
+            <FileSpreadsheet className="h-4 w-4" /> Excel
+          </a>
+        </section>
+      )}
 
       {/* 2. Real quotations from stores: optional */}
       <details className="card group mt-4" open={quoteCount > 0 || data.requests.length > 0 || undefined}>

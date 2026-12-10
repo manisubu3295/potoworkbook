@@ -63,7 +63,13 @@ export class PurchaseFileService {
     return out;
   }
 
-  async build(orderId: string): Promise<{ pdf: Buffer; fileName: string; sections: { title: string; page: number }[] }> {
+  /**
+   * The purchase file of one order. With reports: true it holds only the four reports of the purchase, in this
+   * order: internal estimate(s), the bill (checked data, then its scanned pages), the PO/WO and the workbook
+   * rows; each on its own pages with the letterhead at the top and the footer with page numbers.
+   */
+  async build(orderId: string, opts: { reports?: boolean } = {}): Promise<{ pdf: Buffer; fileName: string; sections: { title: string; page: number }[] }> {
+    const four = !!opts.reports;
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
     const [entity, district, site, bill, estimates] = await Promise.all([
       this.prisma.entity.findUniqueOrThrow({ where: { id: o.entityId } }),
@@ -85,9 +91,11 @@ export class PurchaseFileService {
       sections.push({ title: 'Internal Estimate', detail: `${estimate.number ?? ''} · ${ratesLabel(estimate.content as any)}`, date: estimate.createdAt, pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
     }
 
-    // 2. Quotations
+    // 2. Quotations (not in the four-report file)
     const qSections: Section[] = [];
-    if (bill) {
+    if (four) {
+      // skipped
+    } else if (bill) {
       const [entityQ, storeQ, requests] = await Promise.all([
         this.prisma.quotation.findFirst({ where: { billId: bill.id, status: 'ISSUED' } }),
         this.prisma.bill.findMany({ where: { forBillId: bill.id, kind: 'QUOTATION', status: { in: ['REVIEWED', 'PO_CREATED'] } }, include: { file: true }, orderBy: { createdAt: 'asc' } }),
@@ -110,12 +118,15 @@ export class PurchaseFileService {
     }
     sections.push(...qSections);
 
+    // in the four-report file the bill comes before the order, checked data first
+    if (four && bill) sections.push(...(await this.billSections(bill, 'Bill', band, lh, cfg)).reverse());
+
     // 3. The order itself
     const oh = await this.docs.orderHtml(o.id);
     sections.push({ title: o.type === 'WO' ? 'Work Order' : 'Purchase Order', detail: `${orderNo}${o.ratified ? ' · ratified after purchase' : ''} · ${o.status.replace(/_/g, ' ').toLowerCase()}`, date: o.docDate, pdf: await this.docs.renderPdf(oh.html, oh.footer, { band, paper: oh.paper }) });
 
     // 4. The bill / items list
-    if (bill) sections.push(...(await this.billSections(bill, 'Bill', band, lh, cfg)));
+    if (bill && !four) sections.push(...(await this.billSections(bill, 'Bill', band, lh, cfg)));
 
     // 5. Workbook entries of this order
     const wb = await this.prisma.workbookEntry.findMany({ where: { orderId }, orderBy: [{ createdAt: 'asc' }] });
@@ -156,12 +167,12 @@ export class PurchaseFileService {
     const counts: number[] = [];
     for (const s of sections) counts.push((await PDFDocument.load(s.pdf)).getPageCount());
     const contents: ContentsEntry[] = [];
-    let page = 2;
+    let page = four ? 1 : 2;
     sections.forEach((s, i) => {
       contents.push({ title: s.title, detail: s.detail, date: s.date ?? null, page });
       page += counts[i];
     });
-    const cover = await this.docs.renderPdf(
+    const cover = four ? Buffer.alloc(0) : await this.docs.renderPdf(
       coverHtml({
         letterhead: lh,
         template: cfg,
@@ -184,12 +195,12 @@ export class PurchaseFileService {
     const out = await PDFDocument.create();
     out.setTitle(`Purchase file ${o.type} ${orderNo}`);
     out.setCreator('PO Workbook');
-    for (const buf of [cover, ...sections.map((s) => s.pdf)]) {
+    for (const buf of [...(four ? [] : [cover]), ...sections.map((s) => s.pdf)]) {
       const src = await PDFDocument.load(buf);
       for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
     }
     const pdf = Buffer.from(await out.save());
-    return { pdf, fileName: `Purchase-file-${o.type}-${orderNo.replace(/[^\w-]+/g, '_')}.pdf`, sections: contents.map((c) => ({ title: c.title, page: c.page })) };
+    return { pdf, fileName: `${four ? 'Reports' : 'Purchase-file'}-${o.type}-${orderNo.replace(/[^\w-]+/g, '_')}.pdf`, sections: contents.map((c) => ({ title: c.title, page: c.page })) };
   }
 
   /** Several purchase files joined into one PDF (bulk export by date range, district or vendor). */

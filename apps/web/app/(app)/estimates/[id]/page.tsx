@@ -92,11 +92,13 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
       ) : (
         <div className="mt-4 space-y-5">
           <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Estimate">
-            <Field label="Title">
-              <select className="input" value={c.title} disabled={!editable} onChange={(ev) => setC({ title: ev.target.value })}>
-                <option value="INTERNAL ESTIMATE">Internal Estimate</option>
-                <option value="RATE STATEMENT">Rate Statement</option>
-              </select>
+            <Field label="Heading" help="Printed at the top, for example INTERNAL ESTIMATE or RATE STATEMENT.">
+              <input className="input" list="estimate-titles" value={c.title} readOnly={!editable} onChange={(ev) => setC({ title: ev.target.value.toUpperCase().slice(0, 120) })} />
+              <datalist id="estimate-titles">
+                <option value="INTERNAL ESTIMATE" />
+                <option value="RATE STATEMENT" />
+                <option value="ESTIMATE" />
+              </datalist>
             </Field>
             <Field label="Date" help="The day the estimate was made. It cannot be changed.">
               <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
@@ -111,6 +113,15 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
             </Field>
             <Field label="Subject" className="sm:col-span-2">
               <input className="input" value={c.subject ?? ''} readOnly={!editable} onChange={(ev) => setC({ subject: ev.target.value || null })} />
+            </Field>
+            <Field label="Address under “For”" className="sm:col-span-2">
+              <textarea className="input min-h-[56px]" value={c.to?.address ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, address: ev.target.value || null } })} />
+            </Field>
+            <Field label="Reference" help="Optional, for example: As per site requirement / indent no. 12">
+              <input className="input" value={c.referenceText ?? ''} readOnly={!editable} onChange={(ev) => setC({ referenceText: ev.target.value || null })} />
+            </Field>
+            <Field label="Reference date" help="Optional. Printed after the reference; the estimate's own date above stays as made.">
+              <input className="input" type="date" value={c.referenceDate ?? ''} readOnly={!editable} onChange={(ev) => setC({ referenceDate: ev.target.value || null })} />
             </Field>
           </section>
 

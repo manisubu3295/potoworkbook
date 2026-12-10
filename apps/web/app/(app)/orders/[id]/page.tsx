@@ -667,18 +667,20 @@ function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange
           Purchase file
         </h2>
         <div className="flex flex-wrap gap-2">
-          <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
-            <FileDown className="h-4 w-4" /> Full PDF
+          <a href={`/api/orders/${order.id}/reports.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
+            <FileDown className="h-4 w-4" /> PDF
           </a>
-          <a href={`/api/orders/${order.id}/purchase-report.pdf`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]">
-            <FileDown className="h-4 w-4" /> Report PDF
-          </a>
-          <a href={`/api/orders/${order.id}/purchase-file.xlsx`} className="btn-secondary min-h-[44px]">
+          <a href={`/api/orders/${order.id}/reports.xlsx`} className="btn-secondary min-h-[44px]">
             <FileSpreadsheet className="h-4 w-4" /> Excel
           </a>
         </div>
       </div>
-      <p className="help mt-1">Full PDF has every document with the bill's scanned pages. Report PDF and Excel have the same tables: bill, estimates, this {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook rows.</p>
+      <p className="help mt-1">
+        4 reports, each with its own heading and footer: internal estimate, bill, {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook.{' '}
+        <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="font-medium text-navy-700 underline">
+          Full file with quotations and the scanned bill
+        </a>
+      </p>
 
       <h3 className="mt-4 text-sm font-semibold">Internal estimates</h3>
       <EstimateList estimates={order.estimates} createUrl={`/orders/${order.id}/estimate`} canCreate={order.status !== 'CANCELLED' && can('createDraft')} onCreated={onChange} />
