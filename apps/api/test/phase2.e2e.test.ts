@@ -82,7 +82,11 @@ describe('workspace: year, site, first-time setup', () => {
     expect((await ctx.http().put(`/sites/${siteId}/setup`).set(auth(staff.token)).send({ billingAddress: 'x' })).status).toBe(400);
     expect((await ctx.http().put(`/sites/${siteId}/setup`).set(auth(staff.token)).send({ address: 'Arani Road', billingAddress: 'Amrita Vidyalayam, Arani', billingGstin: 'BAD' })).status).toBe(400);
     expect((await ctx.http().put(`/sites/${siteId}/setup`).set(auth(viewer.token)).send({ address: 'a', billingAddress: 'b' })).status).toBe(403);
-    const ok = await ctx.http().put(`/sites/${siteId}/setup`).set(auth(staff.token)).send({ address: 'Arani Road, Arani 632301', billingName: 'Amrita Vidyalayam', billingAddress: 'Arani 632301', billAddress: 'Head office, Coimbatore' });
+    const noCode = await ctx.http().put(`/sites/${siteId}/setup`).set(auth(staff.token)).send({ address: 'Arani Road', billingAddress: 'Arani 632301' });
+    expect(noCode.status).toBe(400);
+    expect(noCode.body.message).toContain('site code');
+    const code = Array.from({ length: 3 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join('');
+    const ok = await ctx.http().put(`/sites/${siteId}/setup`).set(auth(staff.token)).send({ code, address: 'Arani Road, Arani 632301', billingName: 'Amrita Vidyalayam', billingAddress: 'Arani 632301', billAddress: 'Head office, Coimbatore' });
     expect(ok.status).toBe(200);
     const w = await ctx.http().get(`/workspace/sites/${siteId}?fy=26-27&type=PO`).set(auth(staff.token));
     expect(w.body.site).toMatchObject({ setupDone: true, billingName: 'Amrita Vidyalayam', address: 'Arani Road, Arani 632301' });

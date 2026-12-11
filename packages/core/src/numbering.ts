@@ -10,7 +10,7 @@ export const DEFAULT_PATTERNS: Record<DocType, string> = {
   EST: '{ENTITY}{DISTRICT}/EST/{FY}/{SEQ}',
 };
 
-const ALLOWED_TOKENS = ['ENTITY', 'DISTRICT', 'TYPE', 'FY', 'YYYY', 'YY', 'MM', 'SEQ', 'SEP'];
+const ALLOWED_TOKENS = ['ENTITY', 'SITE', 'DISTRICT', 'TYPE', 'FY', 'YYYY', 'YY', 'MM', 'SEQ', 'SEP'];
 
 /** Indian financial year (April to March) as "26-27" for any date from 1 Apr 2026 to 31 Mar 2027. */
 export function financialYear(date: Date): { start: number; label: string } {
@@ -38,6 +38,8 @@ export interface FormatOptions {
   pattern: string;
   entityCode: string;
   districtCode: string;
+  /** the site's own code, for {SITE}; falls back to the district code */
+  siteCode?: string | null;
   docType: DocType;
   seq: number;
   padWidth: number;
@@ -59,6 +61,7 @@ export function formatDocNumber(o: FormatOptions): string {
   const map: Record<string, string> = {
     ENTITY: o.entityCode,
     DISTRICT: o.districtCode,
+    SITE: o.siteCode || o.districtCode,
     TYPE: o.docType,
     FY: fy,
     YYYY: String(o.date.getFullYear()),
@@ -73,6 +76,15 @@ export function formatDocNumber(o: FormatOptions): string {
 /** "AVKK/26-27/0001" + revision 2 -> "AVKK/26-27/0001-R2" */
 export function withRevision(number: string, revision: number): string {
   return revision > 0 ? `${number}-R${revision}` : number;
+}
+
+/** True when numbers of this pattern run per site. */
+export const patternUsesSite = (pattern: string) => pattern.includes('{SITE}');
+
+/** A site code: 2 or 3 letters (A-Z), stored upper-case. */
+export function normalizeSiteCode(v: unknown): string | null {
+  const s = String(v ?? '').trim().toUpperCase();
+  return /^[A-Z]{2,3}$/.test(s) ? s : null;
 }
 
 export function draftRef(id: number): string {

@@ -107,8 +107,8 @@ describe('internal estimate', () => {
     const after = await ctx.prisma.estimate.findUniqueOrThrow({ where: { id: e.body.id } });
     expect(after.createdAt.toISOString()).toBe(new Date(g.body.createdAt).toISOString());
     const html = await ctx.http().get(`/estimates/${e.body.id}/preview`).set(auth(staff.token));
-    expect(html.text).toMatch(/ESTIMATE/);
-    expect(html.text).not.toMatch(/INTERNAL ESTIMATE|NOT A VENDOR QUOTATION/);
+    expect(html.text).toMatch(/QUOTATION/);
+    expect(html.text).not.toMatch(/INTERNAL ESTIMATE|ESTIMATE|NOT A VENDOR QUOTATION/);
     expect(html.text).toMatch(/Rates as per items list/);
   });
 
@@ -127,7 +127,7 @@ describe('internal estimate', () => {
     expect(html).not.toMatch(/<img /);
     // the title stays an internal estimate
     await ctx.http().put(`/estimates/${e.body.id}`).set(auth(staff.token)).send({ content: { ...g.body.content, header, title: 'QUOTATION' } });
-    expect((await ctx.prisma.estimate.findUniqueOrThrow({ where: { id: e.body.id } })).title).toBe('INTERNAL ESTIMATE');
+    expect((await ctx.prisma.estimate.findUniqueOrThrow({ where: { id: e.body.id } })).title).toBe('QUOTATION');
     // never a store's name or GSTIN (section 9)
     await ctx.prisma.vendor.upsert({ where: { gstin: '33BBBBB1111B1Z5' }, create: { name: 'Test Store Traders', gstin: '33BBBBB1111B1Z5' }, update: {} });
     for (const bad of [{ ...header, orgName: 'test store traders' }, { ...header, gstin: '33BBBBB1111B1Z5' }]) {
@@ -234,9 +234,9 @@ describe('purchase file PDF', () => {
     const titles = (job.params as any).sections.map((s: any) => s.title);
     // one section per estimate (the header test made two more)
     expect(titles).toEqual([
-      'Estimate',
-      'Estimate',
-      'Estimate',
+      'Quotation',
+      'Quotation',
+      'Quotation',
       'Store quotation 1: original',
       'Store quotation 1: checked data',
       'Store quotation 2: original',
@@ -307,8 +307,8 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     expect(g.body.order).toBeNull();
     expect(g.body.content.lines).toHaveLength(2);
     const html = await ctx.http().get(`/estimates/${e.body.id}/preview`).set(auth(staff.token));
-    expect(html.text).toMatch(/ESTIMATE/);
-    expect(html.text).not.toMatch(/INTERNAL ESTIMATE|NOT A VENDOR QUOTATION/);
+    expect(html.text).toMatch(/QUOTATION/);
+    expect(html.text).not.toMatch(/INTERNAL ESTIMATE|ESTIMATE|NOT A VENDOR QUOTATION/);
 
     const o = await ctx.http().post('/orders/from-bill').set(auth(staff.token)).send({ billId: b.id });
     expect(o.status).toBe(201);
@@ -318,7 +318,7 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     // and it is the first section of the purchase file
     await ctx.http().get(`/orders/${o.body.id}/purchase-file.pdf`).set(auth(staff.token)).buffer(true).parse(binary);
     const job = await ctx.prisma.exportJob.findFirstOrThrow({ where: { kind: 'PURCHASE_FILE', params: { path: ['orderId'], equals: o.body.id } } });
-    expect((job.params as any).sections.slice(0, 2).map((x: any) => x.title)).toEqual(['Estimate', 'Estimate']);
+    expect((job.params as any).sections.slice(0, 2).map((x: any) => x.title)).toEqual(['Quotation', 'Quotation']);
 
     // one Excel: summary, bill, estimate, order and workbook sheets
     const x = await ctx.http().get(`/orders/${o.body.id}/purchase-file.xlsx`).set(auth(viewer.token)).buffer(true).parse(binary);
@@ -326,11 +326,11 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     const ExcelJS = await import('exceljs');
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(x.body);
-    expect(wb.worksheets.map((w) => w.name)).toEqual(['Summary', 'Bill items', 'Estimate items', 'PO-WO items', 'Workbook']);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Summary', 'Bill items', 'Quotation items', 'PO-WO items', 'Workbook']);
     const sum = wb.getWorksheet('Summary')!;
     expect(sum.getRow(2).getCell(7).value).toBe(`${e.body.number}, ${e2.body.number}`);
     expect(wb.getWorksheet('Bill items')!.rowCount).toBe(1 + 2 + 1);
-    expect(wb.getWorksheet('Estimate items')!.rowCount).toBe(1 + 2 + 2);
+    expect(wb.getWorksheet('Quotation items')!.rowCount).toBe(1 + 2 + 2);
 
     // the four reports of this purchase: PDF (estimates, bill, order, workbook; no cover, no quotation page)
     const fp = await ctx.http().get(`/purchases/${b.id}/reports.pdf`).set(auth(viewer.token)).buffer(true).parse(binary);
@@ -339,11 +339,11 @@ describe('internal estimate before the order, and the one-file Excel', () => {
     const fx = await ctx.http().get(`/orders/${o.body.id}/reports.xlsx`).set(auth(viewer.token)).buffer(true).parse(binary);
     const four = new ExcelJS.Workbook();
     await four.xlsx.load(fx.body);
-    expect(four.worksheets.map((w) => w.name)).toEqual(['Estimate 1', 'Estimate 2', 'Bill', 'Purchase order', 'Workbook']);
-    const est2 = four.getWorksheet('Estimate 2')!;
+    expect(four.worksheets.map((w) => w.name)).toEqual(['Quotation 1', 'Quotation 2', 'Bill', 'Purchase order', 'Workbook']);
+    const est2 = four.getWorksheet('Quotation 2')!;
     const cells = (ws: any) => { const out: string[] = []; ws.eachRow((r: any) => r.eachCell((c: any) => out.push(String(c.value ?? '')))); return out.join(' | '); };
-    expect(cells(est2)).toMatch(/ESTIMATE/);
-    expect(cells(est2)).not.toMatch(/INTERNAL ESTIMATE|NOT A VENDOR QUOTATION/);
+    expect(cells(est2)).toMatch(/QUOTATION/);
+    expect(cells(est2)).not.toMatch(/INTERNAL ESTIMATE|ESTIMATE|NOT A VENDOR QUOTATION/);
     expect(cells(est2)).toMatch(/Bill rate \+ 10%/);
     expect(cells(est2)).toMatch(/Grand total/);
     expect(est2.headerFooter.oddFooter).toMatch(/Page &P of &N/);

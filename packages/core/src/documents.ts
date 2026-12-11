@@ -30,6 +30,7 @@ export interface OrderContent {
   /** Date picked by the user for the reference (ISO). Never filled automatically. */
   referenceDate?: string | null;
   indentNo?: string | null;
+  indentDate?: string | null;
   siteName?: string | null;
   /** Buyer block, copied from the site setup when the order is made (editable per order) */
   billTo?: { name?: string | null; address?: string | null; gstin?: string | null; sendBillsTo?: string | null } | null;

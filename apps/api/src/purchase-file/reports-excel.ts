@@ -180,15 +180,15 @@ export async function purchaseReportsXlsx(prisma: PrismaService, docs: Documents
   // 1. Estimates
   estimates.forEach((e, i) => {
     const c = e.content as any;
-    const name = estimates.length > 1 ? `Estimate ${i + 1}` : 'Estimate';
+    const name = estimates.length > 1 ? `Quotation ${i + 1}` : 'Quotation';
     const ws = book.addWorksheet(name);
-    sheetSetup(ws, `${c.title || 'Estimate'} ${e.number ?? ''}`, lh.orgName, ITEM_WIDTHS);
+    sheetSetup(ws, `${c.title || 'Quotation'} ${e.number ?? ''}`, lh.orgName, ITEM_WIDTHS);
     letterhead(ws, lh, COLS);
-    title(ws, c.title === 'RATE STATEMENT' ? c.title : 'ESTIMATE', COLS);
+    title(ws, c.title === 'RATE STATEMENT' ? c.title : 'QUOTATION', COLS);
     refs(
       ws,
       [['For', [c.to?.name, c.to?.address].filter(Boolean).join(', ')], ['Subject', c.subject ?? ''], ...(c.referenceText || c.referenceDate ? ([['Reference', `${c.referenceText ?? ''}${c.referenceDate ? ` dated ${displayDate(c.referenceDate)}` : ''}`]] as [string, string][]) : [])],
-      [['Estimate no.', e.number ?? ''], ['Date', displayDate(estimateDateOf(e))], ['Site', c.siteName || site.name], ['District', district.name], ['Rates', ratesLabel(c)], [`${o.type} no.`, orderNo]],
+      [['Quotation no.', e.number ?? ''], ['Date', displayDate(estimateDateOf(e))], ['Site', c.siteName || site.name], ['District', district.name], ['Rates', ratesLabel(c)], [`${o.type} no.`, orderNo]],
       COLS,
     );
     itemTable(ws, c);

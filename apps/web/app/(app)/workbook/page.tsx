@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { BookOpen, FileDown, FileSpreadsheet, Files, Loader2, Pencil, X } from 'lucide-react';
+import { BookOpen, ChevronRight, FileDown, FileSpreadsheet, Files, Loader2, Pencil, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
@@ -103,25 +103,32 @@ function Workbook() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="h-page">Workbook</h1>
-          <p className="text-sm text-ink-muted">Items from approved orders. “Full Excel” and “Full PDF” also have the bills, estimates and orders.</p>
+          <p className="text-sm text-ink-muted">Every item from approved orders.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <a href={`/api/purchase-files/export.xlsx?${qs({ fy: f.fy, from: f.from, to: f.to, siteId: f.siteId })}`} className="btn-secondary min-h-[44px]" title="Bill, estimate, order and workbook, one sheet each">
-            <FileSpreadsheet className="h-4 w-4" /> Full Excel
-          </a>
-          <a href={`/api/purchase-files/export.pdf?${qs({ fy: f.fy, from: f.from, to: f.to, siteId: f.siteId })}`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]" title="Bill, estimates, order and workbook in one PDF">
-            <FileDown className="h-4 w-4" /> Full PDF
-          </a>
-          <a href={`/api/workbook/export.xlsx?${query}`} className="btn-ghost min-h-[44px]">
-            <FileSpreadsheet className="h-4 w-4" /> Workbook only
-          </a>
-          <a href={`/api/workbook/report.pdf?${query}`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
-            <FileDown className="h-4 w-4" /> Report PDF
-          </a>
-          <Button variant="ghost" onClick={() => setBulk(true)}>
-            <Files className="h-4 w-4" /> Purchase files
-          </Button>
-        </div>
+        <details className="relative">
+          <summary className="btn-primary min-h-[44px] cursor-pointer list-none">
+            <FileDown className="h-4 w-4" /> Download
+          </summary>
+          <div className="absolute right-0 z-20 mt-2 w-72 overflow-hidden rounded-xl border border-line bg-white shadow-lift">
+            <p className="px-4 pt-3 text-xs font-semibold uppercase tracking-wide text-ink-muted">Workbook (what you see below)</p>
+            <a href={`/api/workbook/report.pdf?${query}`} target="_blank" rel="noreferrer" className="flex min-h-[44px] items-center gap-2 px-4 hover:bg-navy-50">
+              <FileDown className="h-4 w-4" /> PDF
+            </a>
+            <a href={`/api/workbook/export.xlsx?${query}`} className="flex min-h-[44px] items-center gap-2 px-4 hover:bg-navy-50">
+              <FileSpreadsheet className="h-4 w-4" /> Excel
+            </a>
+            <p className="border-t border-line px-4 pt-3 text-xs font-semibold uppercase tracking-wide text-ink-muted">Everything: bills, quotations, orders, workbook</p>
+            <a href={`/api/purchase-files/export.pdf?${qs({ fy: f.fy, from: f.from, to: f.to, siteId: f.siteId })}`} target="_blank" rel="noreferrer" className="flex min-h-[44px] items-center gap-2 px-4 hover:bg-navy-50">
+              <FileDown className="h-4 w-4" /> PDF
+            </a>
+            <a href={`/api/purchase-files/export.xlsx?${qs({ fy: f.fy, from: f.from, to: f.to, siteId: f.siteId })}`} className="flex min-h-[44px] items-center gap-2 px-4 hover:bg-navy-50">
+              <FileSpreadsheet className="h-4 w-4" /> Excel
+            </a>
+            <button onClick={() => setBulk(true)} className="flex min-h-[44px] w-full items-center gap-2 border-t border-line px-4 text-left hover:bg-navy-50">
+              <Files className="h-4 w-4" /> Full files for many orders…
+            </button>
+          </div>
+        </details>
       </div>
 
       {/* filters */}
@@ -139,11 +146,16 @@ function Workbook() {
         <Field label="Site">
           <SearchSelect value={f.siteId} onChange={(v) => setF({ ...f, siteId: v })} options={siteOptions} placeholder="All sites" ariaLabel="Site" />
         </Field>
-        <Field label="Store / vendor">
-          <input className="input" placeholder="Any" value={typed.vendor} onChange={(e) => setTyped({ ...typed, vendor: e.target.value })} />
-        </Field>
         <Field label="Item">
           <input className="input" placeholder="e.g. cement" value={typed.item} onChange={(e) => setTyped({ ...typed, item: e.target.value })} />
+        </Field>
+        <details className="group sm:col-span-2 lg:col-span-4" open={!!(f.vendor || f.category || f.from || f.to)}>
+          <summary className="inline-flex min-h-[40px] cursor-pointer list-none items-center gap-1 text-sm font-medium text-navy-700">
+            <ChevronRight className="h-4 w-4 transition group-open:rotate-90" /> More filters (shop, category, dates)
+          </summary>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="Shop">
+          <input className="input" placeholder="Any" value={typed.vendor} onChange={(e) => setTyped({ ...typed, vendor: e.target.value })} />
         </Field>
         <Field label="Category">
           <select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
@@ -160,6 +172,8 @@ function Workbook() {
         <Field label="To">
           <input type="date" className="input" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />
         </Field>
+          </div>
+        </details>
         <div className="flex items-end">
           {(active > 0 || f.fy) && (
             <Button
@@ -188,7 +202,7 @@ function Workbook() {
       {/* totals strip */}
       <div className="mt-4 grid grid-cols-3 gap-2 text-center sm:gap-3">
         {[
-          ['Taxable', data?.totals.taxable],
+          ['Before GST', data?.totals.taxable],
           ['GST', data?.totals.gstAmount],
           ['Total', data?.totals.total],
         ].map(([k, v]) => (
@@ -204,7 +218,7 @@ function Workbook() {
           [
             ['rows', 'Entries'],
             ['site', 'By site'],
-            ['vendor', 'By store'],
+            ['vendor', 'By shop'],
             ['item', 'By item'],
             ['category', 'By category'],
           ] as const
@@ -227,7 +241,7 @@ function Workbook() {
             <table className="w-full text-sm">
               <thead className="bg-navy-50/60 text-left text-xs text-ink-muted">
                 <tr>
-                  <th className="px-3 py-2">{tab === 'site' ? 'Site' : tab === 'vendor' ? 'Store / vendor' : tab === 'item' ? 'Item' : 'Category'}</th>
+                  <th className="px-3 py-2">{tab === 'site' ? 'Site' : tab === 'vendor' ? 'Shop' : tab === 'item' ? 'Item' : 'Category'}</th>
                   <th className="px-3 py-2 text-right">Rows</th>
                   <th className="hidden px-3 py-2 text-right sm:table-cell">Taxable</th>
                   <th className="hidden px-3 py-2 text-right sm:table-cell">GST</th>
@@ -455,7 +469,7 @@ function BulkExport({ filters, siteName, onClose }: { filters: Filters; siteName
     <Modal
       open
       onClose={onClose}
-      title="Purchase files for many orders"
+      title="Full files for many orders"
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -486,7 +500,7 @@ function BulkExport({ filters, siteName, onClose }: { filters: Filters; siteName
         </>
       }
     >
-      <p className="mb-3 text-sm text-ink-muted">Every approved order that matches, each with its full purchase file (estimate, quotations, order, bill, workbook entries). Up to 100 orders.</p>
+      <p className="mb-3 text-sm text-ink-muted">One PDF with each approved order and its quotation, bill and workbook rows. Up to 100 orders.</p>
       {siteName && filters.siteId && <p className="mb-3 text-sm">Site: {siteName}</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Order date from">
@@ -495,7 +509,7 @@ function BulkExport({ filters, siteName, onClose }: { filters: Filters; siteName
         <Field label="Order date to">
           <input type="date" className="input" value={form.to} disabled={!!job} onChange={(e) => setForm({ ...form, to: e.target.value })} />
         </Field>
-        <Field label="Store / vendor" className="sm:col-span-2">
+        <Field label="Shop" className="sm:col-span-2">
           <input className="input" placeholder="Any" value={form.vendor} disabled={!!job} onChange={(e) => setForm({ ...form, vendor: e.target.value })} />
         </Field>
       </div>

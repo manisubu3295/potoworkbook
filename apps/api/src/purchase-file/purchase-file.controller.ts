@@ -36,7 +36,7 @@ export class PurchaseFileController {
     if (!b || b.kind !== 'BILL') throw fail.notFound('The purchase');
     assertDistrict(u, b.districtId);
     const o = b.orderId ? await this.prisma.order.findUnique({ where: { id: b.orderId } }) : null;
-    if (!o) throw fail.bad('The PO or WO is not made yet.', 'Make the estimate and create the order first; the four reports need it.');
+    if (!o) throw fail.bad('The PO or WO is not made yet.', 'Make the quotation and create the order first; the four reports need it.');
     return o;
   }
 

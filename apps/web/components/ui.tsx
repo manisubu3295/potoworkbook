@@ -300,12 +300,12 @@ const STATUS_STYLE: Record<string, string> = {
 const STATUS_LABEL: Record<string, string> = {
   UPLOADED: 'Uploaded',
   EXTRACTING: 'Reading…',
-  NEEDS_REVIEW: 'Needs review',
-  REVIEWED: 'Reviewed',
+  NEEDS_REVIEW: 'To check',
+  REVIEWED: 'Checked',
   PO_CREATED: 'Order created',
-  FAILED: 'Failed',
+  FAILED: 'Could not read',
   DRAFT: 'Draft',
-  PENDING_APPROVAL: 'Awaiting approval',
+  PENDING_APPROVAL: 'Waiting for approval',
   APPROVED: 'Approved',
   CANCELLED: 'Cancelled',
 };
@@ -316,7 +316,7 @@ export function StatusBadge({ status }: { status: string }) {
 
 /** Guided steps: Upload, Check bill, Quotation, Order, Done. */
 export function Stepper({ step }: { step: 0 | 1 | 2 | 3 | 4 }) {
-  const steps = ['Upload', 'Check bill', 'Estimate', 'Order', 'Done'];
+  const steps = ['Upload', 'Check bill', 'Quotation', 'Order', 'Done'];
   return (
     <nav aria-label="Progress" className="mb-5">
       <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-navy-50">

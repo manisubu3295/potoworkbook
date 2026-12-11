@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { ChevronLeft, Eye, FileDown, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, Eye, FileDown, Lock, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
@@ -8,7 +8,6 @@ import useSWR from 'swr';
 import { displayDate, toLocalIso } from '@pow/core';
 import type { EntityQuotationContent, EstimateHeader } from '@pow/core';
 import { api, fetcher } from '@/lib/api';
-import { saveLabel, useAutosave } from '@/lib/autosave';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
 import { DocEditor, totalsOf } from '@/components/doc/DocEditor';
@@ -30,24 +29,42 @@ interface EstimateResponse {
 export default function EstimatePage() {
   const { id } = useParams<{ id: string }>();
   const { data, error } = useSWR<EstimateResponse>(`/estimates/${id}`, fetcher, { revalidateOnFocus: false });
-  if (error) return <EmptyState title="Estimate not found" body={error.message} action={<Link href="/orders" className="btn-secondary">Back to orders</Link>} />;
+  if (error) return <EmptyState title="Quotation not found" body={error.message} action={<Link href="/orders" className="btn-secondary">Back to orders</Link>} />;
   if (!data) return <Skeleton className="h-96" />;
   return <EstimateEditor key={data.id} e={data} />;
 }
 
-/** Internal Estimate / Rate Statement: own letterhead, true creation date. */
+/** Quotation / Rate Statement: own letterhead, editable date. */
 function EstimateEditor({ e }: { e: EstimateResponse }) {
   const toast = useToast();
   const { me } = useSession();
   const [c, setC0] = useState<EntityQuotationContent>(e.content);
   const [view, setView] = useState<'edit' | 'preview'>(e.editable ? 'edit' : 'preview');
   const [previewKey, setPreviewKey] = useState(0);
-  const save = useAutosave<EntityQuotationContent>(`estimate:${e.id}`, `/estimates/${e.id}`, (content) => ({ content }), c, e.editable, () => setPreviewKey((k) => k + 1));
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const setC = (patch: Partial<EntityQuotationContent>) => {
-    save.markDirty();
+    setDirty(true);
+    setSaveError(null);
     setC0((x) => ({ ...x, ...patch }));
   };
   const editable = e.editable;
+  const saveNow = async () => {
+    if (!editable || !dirty || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await api(`/estimates/${e.id}`, { method: 'PUT', json: { content: c } });
+      setDirty(false);
+      setPreviewKey((key) => key + 1);
+      toast.ok('Quotation saved');
+    } catch (error: any) {
+      setSaveError(error?.message || 'Could not save the quotation');
+    } finally {
+      setSaving(false);
+    }
+  };
   const madeIso = toLocalIso(new Date(e.createdAt));
   const totals = totalsOf(c as any);
   const orderNo = e.order ? (e.order.number ? `${e.order.number}${e.order.revision ? `-R${e.order.revision}` : ''}` : `the ${e.order.type} draft`) : 'the purchase';
@@ -60,13 +77,13 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
       </Link>
       <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm text-ink-muted">{c.title === 'RATE STATEMENT' ? 'Rate statement' : 'Internal estimate'}</p>
+          <p className="text-sm text-ink-muted">{c.title === 'RATE STATEMENT' ? 'Rate statement' : 'Quotation'}</p>
           <h1 className="h-page truncate tabular-nums">{e.number}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
             <span className="chip bg-white text-ink-soft ring-1 ring-line">
               {c.pricing?.basis === 'MARGIN' && c.pricing.marginPct ? `Bill rate ${c.pricing.marginPct > 0 ? '+' : '−'} ${Math.abs(c.pricing.marginPct)}%` : c.pricing?.basis === 'OWN' ? 'Own rates' : 'Bill rate'}
             </span>
-            {editable && <span className={clsx(save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
+            {editable && <span className={clsx(saveError ? 'text-danger' : dirty ? 'text-attention' : 'text-ink-muted')}>{saveError ? 'Not saved' : dirty ? 'Unsaved changes' : 'Saved'}</span>}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -83,28 +100,16 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
           </a>
         </div>
       </div>
-      {save.error && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger">{save.error}</p>}
+      {saveError && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger">{saveError}</p>}
 
       {view === 'preview' ? (
         <div className="card mt-4 overflow-hidden">
-          <iframe key={previewKey} title="Estimate preview" src={`/api/estimates/${e.id}/preview`} className="h-[75vh] w-full bg-white" />
+          <iframe key={previewKey} title="Quotation preview" src={`/api/estimates/${e.id}/preview`} className="h-[75vh] w-full bg-white" />
         </div>
       ) : (
         <div className="mt-4 space-y-5">
-          <HeaderCard e={e} c={c} setC={setC} editable={editable} isAdmin={me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN'} />
-          <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Estimate">
-            <Field label="Date">
-              <input
-                className="input"
-                type="date"
-                value={c.estimateDate ?? madeIso}
-                readOnly={!editable}
-                onChange={(ev) => {
-                  const v = ev.target.value;
-                  setC({ estimateDate: v && v !== madeIso ? v : null });
-                }}
-              />
-            </Field>
+          <HeaderCard e={e} c={c} setC={setC} editable={editable} madeIso={madeIso} />
+          <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Quotation details">
             <Field label="For" help="Usually the site">
               <input className="input" value={c.to?.name ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, name: ev.target.value } })} />
             </Field>
@@ -120,12 +125,12 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
             <Field label="Reference" help="Optional, for example: As per site requirement / indent no. 12">
               <input className="input" value={c.referenceText ?? ''} readOnly={!editable} onChange={(ev) => setC({ referenceText: ev.target.value || null })} />
             </Field>
-            <Field label="Reference date" help="Optional. Printed after the reference; the estimate's own date above stays as made.">
+            <Field label="Reference date" help="Optional. Printed after the reference.">
               <input className="input" type="date" value={c.referenceDate ?? ''} readOnly={!editable} onChange={(ev) => setC({ referenceDate: ev.target.value || null })} />
             </Field>
           </section>
 
-          <DocEditor value={c as any} editable={editable} userName={me?.name} onChange={(fn) => (save.markDirty(), setC0((x) => fn(x as any) as any))} onRemoved={(msg, undo) => toast.ok(msg, { undo })} />
+          <DocEditor value={c as any} editable={editable} userName={me?.name} onChange={(fn) => (setDirty(true), setSaveError(null), setC0((x) => fn(x as any) as any))} onRemoved={(msg, undo) => toast.ok(msg, { undo })} />
 
           <section className="card space-y-3 p-4" aria-labelledby="eterms-h">
             <div className="flex items-center justify-between">
@@ -177,6 +182,11 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
             </p>
             <p className="text-lg font-semibold tabular-nums">{inr(totals.grandTotal)}</p>
           </div>
+          {editable && (
+            <Button variant="secondary" loading={saving} disabled={!dirty} onClick={saveNow}>
+              <Save className="h-4 w-4" /> Save
+            </Button>
+          )}
           <Link href={back} className="btn-primary">
             {e.order ? 'Back to the order' : 'Done'}
           </Link>
@@ -195,37 +205,23 @@ const HEADER_FIELDS: { key: keyof EstimateHeader; label: string; help?: string; 
   { key: 'gstin', label: 'GSTIN' },
 ];
 
-/** The estimate's header: every line typed here, no logo. Admins can keep it for new estimates. */
-function HeaderCard({ e, c, setC, editable, isAdmin }: { e: EstimateResponse; c: EntityQuotationContent; setC: (p: Partial<EntityQuotationContent>) => void; editable: boolean; isAdmin: boolean }) {
+/** The quotation header: every line is editable, with no logo. */
+function HeaderCard({ e, c, setC, editable, madeIso }: { e: EstimateResponse; c: EntityQuotationContent; setC: (p: Partial<EntityQuotationContent>) => void; editable: boolean; madeIso: string }) {
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
   const h: EstimateHeader = c.header ?? e.defaultHeader ?? { orgName: '' };
   const set = (k: keyof EstimateHeader, v: string) => setC({ header: { ...h, [k]: v || (k === 'orgName' ? '' : null) } });
-  const keep = async () => {
-    setBusy(true);
-    try {
-      await api(`/estimates/${e.id}`, { method: 'PUT', json: { content: { ...c, header: h }, saveHeaderAsDefault: true } });
-      toast.ok('New estimates will start with this header.');
-    } catch (err: any) {
-      toast.error(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <section className="card p-4" aria-label="Header">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-semibold text-ink">Header</h2>
-          <p className="text-sm text-ink-muted">Printed at the top of this estimate. No logo.</p>
+          <h2 className="font-semibold text-ink">Header and date</h2>
+          <p className="text-sm text-ink-muted">Printed at the top of this quotation.</p>
         </div>
-        {editable && isAdmin && (
-          <Button variant="secondary" onClick={keep} disabled={busy || !h.orgName}>
-            Use for new estimates
-          </Button>
-        )}
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Quotation date">
+          <input className="input" type="date" value={c.estimateDate ?? madeIso} readOnly={!editable} onChange={(ev) => setC({ estimateDate: ev.target.value && ev.target.value !== madeIso ? ev.target.value : null })} />
+        </Field>
         {HEADER_FIELDS.map((f) => (
           <Field key={f.key} label={f.label} help={f.help} className={f.wide ? 'sm:col-span-3' : undefined}>
             {f.multi ? (

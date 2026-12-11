@@ -182,7 +182,7 @@ ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" 
   </div>
   <div class="box">
     <table class="refs">
-      <tr><td>${d.kind === 'QUOTATION' ? 'Quotation no.' : d.kind === 'ESTIMATE' ? 'Estimate no.' : d.kind + ' no.'}</td><td><b>${esc(numberText)}</b></td></tr>
+      <tr><td>${d.kind === 'QUOTATION' ? 'Quotation no.' : d.kind === 'ESTIMATE' ? 'Quotation no.' : d.kind + ' no.'}</td><td><b>${esc(numberText)}</b></td></tr>
       <tr><td>Date</td><td>${esc(displayDate(d.docDate))}</td></tr>
       ${d.refs.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${nl(v)}</td></tr>`).join('')}
     </table>

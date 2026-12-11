@@ -20,7 +20,7 @@ import { NumberingService } from '../numbering/numbering.service';
  * It is numbered from the entity/district EST series when it is made. One per order.
  */
 /** The only titles an estimate may carry: it stays the organisation's internal document, never a quotation. */
-const ESTIMATE_TITLES = ['INTERNAL ESTIMATE', 'RATE STATEMENT'];
+const ESTIMATE_TITLES = ['QUOTATION', 'RATE STATEMENT'];
 const MAX_PER_PURCHASE = 10;
 
 /** The percentage the user gives for an estimate: added to (or, if negative, taken off) the bill's rates. */
@@ -63,10 +63,10 @@ export class EstimateController {
   /** The estimate and what it belongs to: its order when one exists, otherwise the purchase (bill) it was made from. */
   private async load(u: AuthUser, id: string) {
     const e = await this.prisma.estimate.findUnique({ where: { id } });
-    if (!e) throw fail.notFound('The estimate');
+    if (!e) throw fail.notFound('The quotation');
     if (e.orderId) return { e, o: await this.order(u, e.orderId) };
     const b = e.billId ? await this.prisma.bill.findUnique({ where: { id: e.billId } }) : null;
-    if (!b) throw fail.notFound('The estimate');
+    if (!b) throw fail.notFound('The quotation');
     assertDistrict(u, b.districtId);
     return { e, o: null };
   }
@@ -80,7 +80,7 @@ export class EstimateController {
     if (!b || b.kind !== 'BILL') throw fail.notFound('The purchase');
     assertDistrict(u, b.districtId);
     if (b.status !== 'REVIEWED' && b.status !== 'PO_CREATED') throw fail.bad('Check the items list first.', 'Open the items, check them and save.');
-    if ((await this.prisma.estimate.count({ where: { billId } })) >= MAX_PER_PURCHASE) throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} estimates.`, 'Open one of them and change its rates instead.');
+    if ((await this.prisma.estimate.count({ where: { billId } })) >= MAX_PER_PURCHASE) throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`, 'Open one of them and change its rates instead.');
     const order = b.orderId ? await this.prisma.order.findUnique({ where: { id: b.orderId } }) : null;
     if (order?.status === 'CANCELLED') throw fail.bad('The order for this purchase is cancelled.');
     const site = await this.prisma.site.findUniqueOrThrow({ where: { id: b.siteId } });
@@ -93,6 +93,7 @@ export class EstimateController {
       overrides: Object.fromEntries(Object.entries(d.overrides ?? {}).filter(([k]) => !k.startsWith('lines.'))) as any,
       roundToRupee: d.roundToRupee !== false,
     }, null, pct);
+    if (b.billDate) content.estimateDate = toLocalIso(new Date(new Date(b.billDate).getTime() - 5 * 24 * 60 * 60 * 1000));
     return this.save(u, content, { entityId: b.entityId, districtId: b.districtId, billId, orderId: order?.id ?? null });
   }
 
@@ -104,10 +105,11 @@ export class EstimateController {
     const o = await this.order(u, orderId);
     if (o.status === 'CANCELLED') throw fail.bad('This order is cancelled.');
     if ((await this.prisma.estimate.count({ where: { OR: [{ orderId }, ...(o.billId ? [{ billId: o.billId }] : [])] } })) >= MAX_PER_PURCHASE)
-      throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} estimates.`, 'Open one of them and change its rates instead.');
+      throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`, 'Open one of them and change its rates instead.');
     const site = await this.prisma.site.findUniqueOrThrow({ where: { id: o.siteId } });
     const c = o.content as unknown as OrderContent;
     const content = estimateContent(site, body.title, { lines: (c.lines ?? []).map((l) => ({ ...l })), charges: c.charges ?? [], supplyType: c.supplyType, overrides: c.overrides, roundToRupee: c.roundToRupee }, c.subject ?? null, pct);
+    if (o.billDate) content.estimateDate = toLocalIso(new Date(new Date(o.billDate).getTime() - 5 * 24 * 60 * 60 * 1000));
     return this.save(u, content, { entityId: o.entityId, districtId: o.districtId, billId: o.billId, orderId });
   }
 
@@ -149,22 +151,22 @@ export class EstimateController {
   @Put('estimates/:id')
   async update(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { content: any; saveHeaderAsDefault?: boolean }) {
     const { e, o } = await this.load(u, id);
-    if (!this.editable(u, o?.status ?? null)) throw fail.forbidden('This estimate can no longer be edited.');
+    if (!this.editable(u, o?.status ?? null)) throw fail.forbidden('This quotation can no longer be edited.');
     const prev = e.content as unknown as EntityQuotationContent;
     const content = sanitizeQuotationContent(body.content, prev) as EntityQuotationContent & { estimateDate?: string | null };
     const made = toLocalIso(e.createdAt);
     const asked = body.content?.estimateDate !== undefined ? body.content.estimateDate : (prev as any).estimateDate;
     if (asked != null && asked !== '') {
-      if (typeof asked !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(asked) || isNaN(+new Date(asked))) throw fail.bad('The estimate date is not a valid date.');
+      if (typeof asked !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(asked) || isNaN(+new Date(asked))) throw fail.bad('The quotation date is not a valid date.');
       content.estimateDate = asked === made ? null : asked;
     } else content.estimateDate = null;
-    if (!ESTIMATE_TITLES.includes(content.title)) content.title = 'INTERNAL ESTIMATE';
+    if (!ESTIMATE_TITLES.includes(content.title)) content.title = 'QUOTATION';
     if (content.header) await this.notAStore(content.header, o?.billId ?? e.billId);
     const totals = contentTotals(content);
     const updated = await this.prisma.estimate.update({ where: { id }, data: { content: content as any, title: content.title, grandTotal: dec(totals.grandTotal) } });
     await this.audit.log(u, 'EDIT', 'Estimate', id, { grandTotal: e.grandTotal, content: prev }, { grandTotal: updated.grandTotal, content });
     if (body.saveHeaderAsDefault && content.header) {
-      if (!isAdmin(u)) throw fail.forbidden('Only an admin can change the default estimate header.');
+      if (!isAdmin(u)) throw fail.forbidden('Only an admin can change the default quotation header.');
       const owner = o ?? (await this.prisma.bill.findUniqueOrThrow({ where: { id: e.billId! } }));
       const key = `estimateHeader:${owner.entityId}`;
       const before = await this.settings.get<any>(key, null);
@@ -190,7 +192,7 @@ export class EstimateController {
     const hit =
       vendors[0]?.name ??
       (bill && ((gstin && norm(bill.vendorGstin) === gstin) || (name && norm(bill.vendorName) === name)) ? bill.vendorName : null);
-    if (hit) throw fail.bad(`The header cannot carry the name or GSTIN of the store ${hit}.`, 'An internal estimate is issued by your own organisation. Use its name, address and GSTIN.');
+    if (hit) throw fail.bad(`The header cannot carry the name or GSTIN of the store ${hit}.`, 'A quotation is issued by your own organisation. Use its name, address and GSTIN.');
   }
 
   @Get('estimates/:id/preview')
@@ -233,7 +235,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   const orderNo = o?.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : null;
   const doc: RenderDoc = {
     kind: 'ESTIMATE',
-    title: c.title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'ESTIMATE',
+    title: c.title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'QUOTATION',
     status: 'APPROVED',
     number: e.number,
     draftRef: e.number ?? '',
@@ -257,8 +259,8 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     footer: cfg.footer,
     template: cfg,
   };
-  const num = e.number ?? 'Estimate';
-  return { html: renderDocumentHtml(doc), fileName: `Estimate-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Estimate ${num}` };
+  const num = e.number ?? 'Quotation';
+  return { html: renderDocumentHtml(doc), fileName: `Quotation-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Quotation ${num}` };
 }
 
 /** Header new estimates start with: the saved default for the organisation, else its letterhead details. */
@@ -290,7 +292,7 @@ function estimateContent(
     amountOverride: l.amountOverride && l.amountOverride.value != null && pct ? { ...l.amountOverride, value: r2(l.amountOverride.value) } : l.amountOverride,
   }));
   return {
-    title: title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'INTERNAL ESTIMATE',
+    title: title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'QUOTATION',
     to: { name: `${site.name} (site)`, address: site.address },
     subject,
     siteName: site.name,

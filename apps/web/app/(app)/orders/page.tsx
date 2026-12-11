@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/ui';
 const TABS = [
   ['', 'All'],
   ['DRAFT', 'Drafts'],
-  ['PENDING_APPROVAL', 'Awaiting approval'],
+  ['PENDING_APPROVAL', 'Waiting for approval'],
   ['APPROVED', 'Approved'],
   ['CANCELLED', 'Cancelled'],
 ] as const;

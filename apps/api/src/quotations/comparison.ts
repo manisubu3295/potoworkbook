@@ -57,7 +57,7 @@ export async function buildComparison(prisma: PrismaService, docs: DocumentsServ
       ['Items list', `${b.vendorName ?? ''}${b.billNo ? ` · no. ${b.billNo}` : ''}${b.billDate ? ` dated ${displayDate(b.billDate)}` : ''}`],
     ],
     rows,
-    createdAt: new Date(),
+    createdAt: b.billDate ? new Date(new Date(b.billDate).getTime() - 3 * 24 * 60 * 60 * 1000) : new Date(),
     template: tpl.config,
   });
   return { html, rows, siteName: site.name };

@@ -48,7 +48,7 @@ const TABS = [
   { key: 'all', label: 'All', status: '' },
 ] as const;
 
-const PATH_LABEL: Record<string, string> = { RULES: 'Read from PDF', OCR: 'Read from scan', AI: 'Read by AI', MANUAL: 'Needs typing' };
+const PATH_LABEL: Record<string, string> = { RULES: 'Read from PDF', OCR: 'Read from scan', AI: 'Read automatically', MANUAL: 'Needs typing' };
 
 export default function BillsPage() {
   return (
@@ -93,7 +93,7 @@ function BillsList() {
     <div>
       <PageHeader
         title={t('bills')}
-        subtitle={fileId ? 'Bills read from one uploaded file' : undefined}
+        subtitle={fileId ? 'Bills from one uploaded file' : undefined}
         actions={
           can('upload') ? (
             <Link href="/scan" className="btn-primary">
@@ -125,7 +125,7 @@ function BillsList() {
           <label className="relative flex-1 sm:max-w-xs">
             <span className="sr-only">{t('search')}</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" />
-            <input className="input pl-9" placeholder="Vendor, bill number or GSTIN" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input pl-9" placeholder="Shop, bill number or GST number" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
         </div>
       )}
@@ -160,7 +160,7 @@ function BillsList() {
                     <p className="flex items-center gap-1.5 truncate font-medium">
                       {b.duplicateOfId && <Copy className="h-3.5 w-3.5 shrink-0 text-attention" aria-label="Possible duplicate" />}
                       {b.status === 'FAILED' && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-label="Could not read" />}
-                      <span className="truncate">{b.vendorName || 'Vendor not read'}</span>
+                      <span className="truncate">{b.vendorName || 'Shop not read yet'}</span>
                       {b.kind === 'QUOTATION' && <span className="chip bg-navy-50 text-navy-700">Quotation</span>}
                     </p>
                     <p className="truncate text-xs text-ink-muted">

@@ -109,6 +109,7 @@ export class DocumentsService {
         ['Site', c.siteName || site.name],
         ['District', district.name],
         ...(c.indentNo ? ([['Indent no.', c.indentNo]] as [string, string][]) : []),
+        ...(c.indentDate ? ([['Indent date', c.indentDate.split('-').reverse().join('-')]] as [string, string][]) : []),
         ...(c.bill?.no ? ([['Vendor bill no.', c.bill.no]] as [string, string][]) : []),
         ...(billDate ? ([['Bill date', billDate.split('-').reverse().join('-')]] as [string, string][]) : []),
       ],
@@ -132,7 +133,7 @@ export class DocumentsService {
       template: cfg,
     };
     const num = o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : ref;
-    return { html: renderPoClassicHtml({ ...doc, indentNo: c.indentNo }), fileName: `${o.type}-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `${o.type} ${num}`, paper: cfg.paper };
+    return { html: renderPoClassicHtml({ ...doc, indentNo: c.indentNo, indentDate: c.indentDate ?? null, location: c.siteName || site.name }), fileName: `${o.type}-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `${o.type} ${num}`, paper: cfg.paper };
   }
 
   async orderPdf(orderId: string) {
@@ -152,7 +153,18 @@ export class DocumentsService {
     const cfg = await this.versionConfig(q.templateVersionId, q.issuerEntityId);
     const c = q.content as unknown as EntityQuotationContent;
     const totals = contentTotals(c);
-    const lh = await this.letterhead(issuer, cfg, null);
+    const baseLh = await this.letterhead(issuer, cfg, null);
+    const h = c.header;
+    const lh = {
+      ...baseLh,
+      orgName: h?.orgName?.trim() || baseLh.orgName,
+      trustLine: h?.trustLine !== undefined ? h.trustLine : baseLh.trustLine,
+      address: h?.address !== undefined ? h.address : baseLh.address,
+      phones: h?.phones !== undefined ? h.phones : baseLh.phones,
+      email: h?.email !== undefined ? h.email : baseLh.email,
+      gstin: h?.gstin !== undefined ? h.gstin : baseLh.gstin,
+      logoDataUrl: null,
+    };
     const ref = `QT-DRAFT-${String(q.seqId).padStart(4, '0')}`;
     const doc: RenderDoc = {
       kind: 'QUOTATION',

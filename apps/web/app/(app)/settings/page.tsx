@@ -10,13 +10,13 @@ export default function SettingsPage() {
   const { can } = useSession();
   const items = [
     { href: '/settings/workspace', icon: CalendarRange, title: 'Financial years', body: 'Which years are offered when people open the app.', show: can('manageDistricts') },
-    { href: '/settings/districts', icon: Building2, title: t('districts'), body: 'Codes, next numbers, reset period, header address. Import or export CSV.', show: true },
-    { href: '/settings/masters', icon: Database, title: t('masters'), body: 'Organisation, sites, vendors, items, units and tax rates.', show: true },
-    { href: '/settings/templates', icon: FileStack, title: t('templates'), body: 'Design the PO / WO header with live preview.', show: can('manageTemplates') },
-    { href: '/settings/extraction', icon: ScanText, title: t('extraction'), body: 'Reading mode, AI switch, tolerance and accuracy dashboard.', show: can('masters') },
-    { href: '/settings/users', icon: Users, title: t('users'), body: 'People, roles and their districts.', show: can('manageUsers') },
-    { href: '/audit', icon: History, title: t('audit'), body: 'Every create, edit, approval, export and login.', show: can('audit') },
-    { href: '/settings/account', icon: KeyRound, title: 'My account', body: 'Password, two-step sign-in and language.', show: true },
+    { href: '/settings/districts', icon: Building2, title: t('districts'), body: 'District codes and the next order number.', show: true },
+    { href: '/settings/masters', icon: Database, title: t('masters'), body: 'Organisation, sites, shops, items, units and GST rates.', show: true },
+    { href: '/settings/templates', icon: FileStack, title: t('templates'), body: 'How the top of the PO and WO looks.', show: can('manageTemplates') },
+    { href: '/settings/extraction', icon: ScanText, title: t('extraction'), body: 'How bills are read, and how well.', show: can('masters') },
+    { href: '/settings/users', icon: Users, title: t('users'), body: 'Who can use the app and what they can do.', show: can('manageUsers') },
+    { href: '/audit', icon: History, title: t('audit'), body: 'Who did what, and when.', show: can('audit') },
+    { href: '/settings/account', icon: KeyRound, title: 'My account', body: 'Password, sign-in and language.', show: true },
   ].filter((i) => i.show);
   return (
     <div className="animate-fadeUp">

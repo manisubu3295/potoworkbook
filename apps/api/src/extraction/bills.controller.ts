@@ -241,7 +241,9 @@ export class BillsController {
 
     const t = totalsOf(data);
     const dup = await this.pipeline.findDuplicate(data.header.vendorGstin, data.header.billNo, data.header.billDate ? new Date(data.header.billDate) : null, t.grandTotal, id);
-    if (dup && !body.confirmDuplicate) {
+    // ask only once: not again for a bill already saved, nor when the other copy was already kept as its own bill
+    const settled = !!dup && (b.status === 'REVIEWED' || b.status === 'PO_CREATED' || (dup.duplicateOfId === id && (dup.status === 'REVIEWED' || dup.status === 'PO_CREATED')));
+    if (dup && !body.confirmDuplicate && !settled) {
       throw new ConflictException({
         message: `The same bill (${dup.billNo}) was already uploaded on ${dup.createdAt.toLocaleDateString('en-IN')}.`,
         fix: 'Open that bill and carry on there, or save this one too if it really is a separate bill.',

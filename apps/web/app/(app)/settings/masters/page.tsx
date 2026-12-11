@@ -123,7 +123,7 @@ export default function MastersPage() {
             { key: 'stateCode', label: 'State code' },
             { key: 'poPattern', label: 'PO number pattern', wide: true, help: 'Tokens: {ENTITY} {DISTRICT} {TYPE} {FY} {YYYY} {YY} {MM} {SEQ} {SEP}. Changes apply to new POs only.' },
             { key: 'woPattern', label: 'WO number pattern', wide: true },
-            { key: 'estPattern', label: 'Estimate number pattern', wide: true },
+            { key: 'estPattern', label: 'Quotation number pattern', wide: true },
             { key: 'separator', label: 'Separator for {SEP}', help: '/ or - or leave empty' },
           ]}
         />

@@ -28,3 +28,4 @@ infra/backups/
 # client samples (real names, phone numbers): kept on this machine only
 fixtures/sample_po.jpeg
 fixtures/logo.jpeg
+fixtures/rate_compare.jpeg

@@ -7,8 +7,8 @@ import { Button, Modal } from './ui';
 
 const STEPS = [
   { icon: Camera, title: 'Add the bill', body: 'Pick the site, then take a photo of the bill or choose the PDF.' },
-  { icon: ListChecks, title: 'Check it', body: 'Anything we were unsure of is marked in orange. Correct it if needed and save.' },
-  { icon: FileCheck2, title: 'Estimate, then order', body: 'Make the internal estimate from the bill, then the PO or WO. You can change any line.' },
+  { icon: ListChecks, title: 'Check it', body: 'Anything the app was unsure of is marked in orange. Fix it if needed and save.' },
+  { icon: FileCheck2, title: 'Quotation, then order', body: 'Make the quotation from the bill, then the PO or WO. You can change any line.' },
   { icon: CheckSquare, title: 'Approve and download', body: 'Once approved, the order gets its number. Download everything as one PDF or one Excel.' },
 ];
 

@@ -137,7 +137,7 @@ export function DocEditor<T extends EditableContent>({
                     </span>
                   </span>
                   <span className="flex shrink-0 items-center gap-1 text-sm font-semibold tabular-nums">
-                    {l.amountOverride && <Lock className="h-3.5 w-3.5 text-navy-700" aria-label="Amount overridden" />}
+                    {l.amountOverride && <Lock className="h-3.5 w-3.5 text-navy-700" aria-label="Amount typed by hand" />}
                     {inr(t.lineAmounts[i])}
                   </span>
                 </button>
@@ -156,7 +156,7 @@ export function DocEditor<T extends EditableContent>({
                       <Field label="Rate ₹">
                         <NumberInput value={l.rate} disabled={!editable} onChange={(v) => setLine(l.id, { rate: v })} />
                       </Field>
-                      <Field label="Disc %">
+                      <Field label="Discount %">
                         <NumberInput value={l.discountPct} disabled={!editable} onChange={(v) => setLine(l.id, { discountPct: v })} />
                       </Field>
                       <Field label="GST %">
@@ -197,7 +197,7 @@ export function DocEditor<T extends EditableContent>({
                     {editable && (
                       <div className="flex flex-wrap gap-1 pt-1">
                         <Button variant="ghost" className="min-h-[40px] whitespace-nowrap text-sm" onClick={() => setOverride({ key: `line:${l.id}`, label: `amount of line ${i + 1}`, computed: t.lineAmounts[i], lineId: l.id })}>
-                          <Lock className="h-4 w-4" /> {l.amountOverride ? 'Change override' : 'Override amount'}
+                          <Lock className="h-4 w-4" /> {l.amountOverride ? 'Change the amount' : 'Type the amount'}
                         </Button>
                         <Button variant="ghost" className="min-h-[40px] text-sm" onClick={() => dup(l.id)}>
                           <Copy className="h-4 w-4" /> Duplicate
@@ -260,7 +260,7 @@ export function DocEditor<T extends EditableContent>({
           <h2 id="tax-h" className="h-section">
             GST and totals
           </h2>
-          <div role="radiogroup" aria-label="Supply type" className="flex rounded-lg bg-navy-50/70 p-1 text-sm">
+          <div role="radiogroup" aria-label="Shop in the same state or another state" className="flex rounded-lg bg-navy-50/70 p-1 text-sm">
             {(['INTRA', 'INTER'] as const).map((s) => (
               <button
                 key={s}
@@ -270,7 +270,7 @@ export function DocEditor<T extends EditableContent>({
                 onClick={() => onChange((c) => ({ ...c, supplyType: s }))}
                 className={clsx('min-h-[36px] rounded-md px-3', t.supplyType === s ? 'bg-white font-semibold text-navy-800 shadow-card' : 'text-ink-muted')}
               >
-                {s === 'INTRA' ? 'CGST + SGST' : 'IGST'}
+                {s === 'INTRA' ? 'Same state (CGST + SGST)' : 'Other state (IGST)'}
               </button>
             ))}
           </div>
@@ -280,7 +280,7 @@ export function DocEditor<T extends EditableContent>({
             <thead>
               <tr>
                 <th>GST %</th>
-                <th className="!text-right">Taxable</th>
+                <th className="!text-right">Before GST</th>
                 {t.supplyType === 'INTRA' ? (
                   <>
                     <th className="!text-right">CGST</th>
@@ -300,7 +300,7 @@ export function DocEditor<T extends EditableContent>({
                     return (
                       <td key={f} className="text-right tabular-nums">
                         <button disabled={!editable} className="inline-flex items-center gap-1 rounded px-1 hover:bg-navy-50 disabled:hover:bg-transparent" onClick={() => setOverride({ key: k, label: `${f.toUpperCase()} at ${r.rate}%`, computed: (r as any)[f] })}>
-                          {t.overridden.includes(k) && <Lock className="h-3 w-3 text-navy-700" aria-label="Overridden" />}
+                          {t.overridden.includes(k) && <Lock className="h-3 w-3 text-navy-700" aria-label="Typed by hand" />}
                           {inr((r as any)[f])}
                         </button>
                       </td>
@@ -318,7 +318,7 @@ export function DocEditor<T extends EditableContent>({
           <Row label="Round off" value={inr(t.roundOff)} locked={t.overridden.includes('roundOff')} onClick={editable ? () => setOverride({ key: 'roundOff', label: 'round off', computed: t.roundOff }) : undefined} />
           <Row label="Grand total" value={inr(t.grandTotal)} strong locked={t.overridden.includes('grandTotal')} onClick={editable ? () => setOverride({ key: 'grandTotal', label: 'grand total', computed: t.grandTotal }) : undefined} />
         </dl>
-        <Field label="Amount in words" className="mt-3" help="Generated from the total. You can edit it.">
+        <Field label="Amount in words" className="mt-3" help="Filled in from the total. You can change it.">
           <textarea className="input min-h-[64px]" value={value.amountInWords ?? t.amountInWords} readOnly={!editable} onChange={(e) => onChange((c) => ({ ...c, amountInWords: e.target.value }))} />
         </Field>
         {value.amountInWords && editable && (
@@ -356,8 +356,8 @@ function Row({ label, value, strong, locked, onClick }: { label: string; value: 
       <dt className="text-ink-soft">{label}</dt>
       <dd>
         {onClick ? (
-          <button className="inline-flex items-center gap-1 rounded px-1 tabular-nums hover:bg-navy-50" onClick={onClick} title="Tap to override">
-            {locked && <Lock className="h-3.5 w-3.5 text-navy-700" aria-label="Overridden" />}
+          <button className="inline-flex items-center gap-1 rounded px-1 tabular-nums hover:bg-navy-50" onClick={onClick} title="Tap to change">
+            {locked && <Lock className="h-3.5 w-3.5 text-navy-700" aria-label="Typed by hand" />}
             {value}
           </button>
         ) : (
@@ -392,19 +392,19 @@ function OverrideModal({
     <Modal
       open
       onClose={onClose}
-      title={`Override ${target.label}`}
+      title={`Change ${target.label} by hand`}
       footer={
         <>
           {current && (
             <Button variant="ghost" onClick={() => onSave(null)}>
-              Remove override
+              Use the worked-out figure
             </Button>
           )}
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button disabled={value == null || reason.trim().length < 3} onClick={() => onSave({ value: value!, reason: reason.trim(), by: user, at: new Date().toISOString() })}>
-            Save override
+            Save
           </Button>
         </>
       }
@@ -413,7 +413,7 @@ function OverrideModal({
       <Field label="Value ₹">
         <NumberInput value={value} onChange={setValue} autoFocus />
       </Field>
-      <Field label="Reason" help="Required, e.g. “as printed on the bill”." className="mt-3">
+      <Field label="Reason" help="Why? e.g. “as printed on the bill”." className="mt-3">
         <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
     </Modal>

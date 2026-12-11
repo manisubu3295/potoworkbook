@@ -88,7 +88,7 @@ export class PurchaseFileService {
     // 1. Estimate
     for (const estimate of estimates) {
       const h = await estimateHtml(this.prisma, this.docs, estimate.id);
-      sections.push({ title: 'Estimate', detail: `${estimate.number ?? ''} · ${ratesLabel(estimate.content as any)}`, date: new Date(`${estimateDateOf(estimate)}T12:00:00+05:30`), pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
+      sections.push({ title: 'Quotation', detail: `${estimate.number ?? ''} · ${ratesLabel(estimate.content as any)}`, date: new Date(`${estimateDateOf(estimate)}T12:00:00+05:30`), pdf: await this.docs.renderPdf(h.html, h.footer, { band }) });
     }
 
     // 2. Quotations (not in the four-report file)

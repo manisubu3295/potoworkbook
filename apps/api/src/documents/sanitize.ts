@@ -77,6 +77,7 @@ export function sanitizeOrderContent(c: any, prev?: OrderContent): OrderContent 
     referenceText: str(c.referenceText, 500),
     referenceDate: isoDate(c.referenceDate),
     indentNo: str(c.indentNo, 120),
+    indentDate: isoDate(c.indentDate),
     siteName: str(c.siteName, 200),
     billTo: c.billTo && typeof c.billTo === 'object'
       ? { name: str(c.billTo.name, 300), address: str(c.billTo.address, 1000), gstin: str(c.billTo.gstin, 15), sendBillsTo: str(c.billTo.sendBillsTo, 1000) }

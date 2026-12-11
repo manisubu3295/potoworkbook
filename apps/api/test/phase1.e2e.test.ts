@@ -180,6 +180,9 @@ describe('extraction pipeline', () => {
     expect(dup.body.fix).toMatch(/save this one too/);
     const forced = await ctx.http().post(`/bills/${id}/review`).set(auth(staff.token)).send({ confirmDuplicate: true });
     expect(forced.status).toBe(201);
+    // asked once only: saving either copy again goes straight through
+    expect((await ctx.http().post(`/bills/${id}/review`).set(auth(staff.token)).send({ data })).status).toBe(201);
+    expect((await ctx.http().post(`/bills/${billId}/review`).set(auth(staff.token)).send({})).status).toBe(201);
   });
 
   it('requires the key fields before a bill counts as checked', async () => {

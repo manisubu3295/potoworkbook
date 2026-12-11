@@ -168,7 +168,7 @@ export class PurchaseExcelController {
 
     const report: Report = {
       kind: 'purchase-file',
-      title: 'Purchases: bill, internal estimate, order and workbook',
+      title: 'Purchases: bill, quotation, order and workbook',
       filters,
       generatedAt: new Date(),
       tables: [
@@ -181,9 +181,9 @@ export class PurchaseExcelController {
             { key: 'billNo', label: 'Bill no.' },
             { key: 'billDate', label: 'Bill date', type: 'date' },
             { key: 'billTotal', label: 'Bill total', type: 'money' },
-            { key: 'estimateNo', label: 'Estimate no.' },
-            { key: 'estimateDate', label: 'Estimate date', type: 'date' },
-            { key: 'estimateTotal', label: 'Estimate totals' },
+            { key: 'estimateNo', label: 'Quotation no.' },
+            { key: 'estimateDate', label: 'Quotation date', type: 'date' },
+            { key: 'estimateTotal', label: 'Quotation totals' },
             { key: 'type', label: 'PO / WO' },
             { key: 'orderNo', label: 'Order no.' },
             { key: 'orderDate', label: 'Order date', type: 'date' },
@@ -204,8 +204,8 @@ export class PurchaseExcelController {
           total: { orderNo: 'Total', amount: sum(billRows, 'amount') },
         },
         {
-          title: 'Estimate items',
-          columns: [{ key: 'orderNo', label: 'Order no.' }, { key: 'estimateNo', label: 'Estimate no.' }, { key: 'estimateDate', label: 'Estimate date', type: 'date' }, { key: 'rates', label: 'Rates' }, ...ITEM_COLS],
+          title: 'Quotation items',
+          columns: [{ key: 'orderNo', label: 'Order no.' }, { key: 'estimateNo', label: 'Quotation no.' }, { key: 'estimateDate', label: 'Quotation date', type: 'date' }, { key: 'rates', label: 'Rates' }, ...ITEM_COLS],
           rows: estRows,
           // several estimates of one purchase are alternatives, so their lines are not added up
         },

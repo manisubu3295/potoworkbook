@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Header, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { DocType, Prisma, ResetPeriod } from '@prisma/client';
-import { checkGstin, normalizeGstin, validatePattern } from '@pow/core';
+import { checkGstin, normalizeGstin, normalizeSiteCode, validatePattern } from '@pow/core';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../common/auth-user';
 import { parseCsv, toCsv } from '../common/csv';
@@ -19,7 +19,14 @@ const pick = <T extends object>(obj: any, keys: (keyof T)[]): Partial<T> => {
 
 const ENTITY_FIELDS = ['name', 'shortCode', 'address', 'gstin', 'logoKey', 'trustLine', 'signatory', 'stateCode', 'poPattern', 'woPattern', 'estPattern', 'qtPattern', 'separator', 'active'] as const;
 const DISTRICT_FIELDS = ['name', 'nameTa', 'code', 'stateCode', 'active', 'resetPeriod', 'padWidth', 'headerAddress', 'headerPhone', 'headerEmail'] as const;
-const SITE_FIELDS = ['name', 'districtId', 'address', 'contact', 'active'] as const;
+/** "" or null clears the code; otherwise 2-3 letters. */
+const siteCodeOf = (v: unknown) => {
+  if (v == null || String(v).trim() === '') return null;
+  const c = normalizeSiteCode(v);
+  if (!c) throw fail.bad('The site code must be 2 or 3 letters.', 'For example KK or MAD.');
+  return c;
+};
+const SITE_FIELDS = ['name', 'code', 'districtId', 'address', 'contact', 'active'] as const;
 const VENDOR_FIELDS = ['name', 'gstin', 'address', 'stateCode', 'phone', 'email', 'bankName', 'bankAccount', 'bankIfsc', 'active'] as const;
 const ITEM_FIELDS = ['description', 'hsn', 'unit', 'gstRate', 'category'] as const;
 
@@ -249,6 +256,7 @@ export class MastersController {
   async createSite(@CurrentUser() u: AuthUser, @Body() body: any) {
     const data: any = pick(body, SITE_FIELDS as any);
     assertDistrict(u, data.districtId);
+    if (data.code !== undefined) data.code = siteCodeOf(data.code);
     if (!data.name?.trim()) throw fail.bad('Site name is required.', 'Example: AV School, Nagercoil - Block B.');
     const s = await this.prisma.site.create({ data });
     await this.audit.log(u, 'CREATE', 'Site', s.id, null, s);
@@ -263,6 +271,7 @@ export class MastersController {
     assertDistrict(u, old.districtId);
     const data: any = pick(body, SITE_FIELDS as any);
     if (data.districtId) assertDistrict(u, data.districtId);
+    if (data.code !== undefined) data.code = siteCodeOf(data.code);
     const s = await this.prisma.site.update({ where: { id }, data });
     await this.audit.log(u, 'UPDATE', 'Site', id, old, s);
     return s;

@@ -50,7 +50,7 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
       <div className="flex flex-wrap gap-2">
         <label className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" />
-          <input className="input pl-9" placeholder="Number, DRAFT-12 or vendor" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search orders" />
+          <input className="input pl-9" placeholder="Order number or shop" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search orders" />
         </label>
         <div role="radiogroup" aria-label="Type" className="flex rounded-lg bg-navy-50/70 p-1 text-sm">
           {[
@@ -82,7 +82,7 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
       {isLoading && !data ? (
         <ListSkeleton />
       ) : !data?.rows.length ? (
-        <EmptyState title={debounced ? `Nothing matches “${debounced}”` : empty.title} body={debounced ? 'Try part of the number or the vendor name.' : empty.body} />
+        <EmptyState title={debounced ? `Nothing matches “${debounced}”` : empty.title} body={debounced ? 'Try part of the number or the shop name.' : empty.body} />
       ) : (
         <ul className="card divide-y divide-line">
           {data.rows.map((o) => (
@@ -92,7 +92,7 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium tabular-nums">{o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : o.draftRef}</p>
                   <p className="truncate text-xs text-ink-muted">
-                    {o.vendorName || 'Vendor not filled in'} · {o.site} · {fmt(o.docDate)}
+                    {o.vendorName || 'Shop not filled in'} · {o.site} · {fmt(o.docDate)}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1">

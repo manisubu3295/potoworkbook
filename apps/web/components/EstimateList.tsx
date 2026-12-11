@@ -84,7 +84,7 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
             </span>
           </label>
           <Button className="w-full sm:w-auto" variant={estimates.length ? 'secondary' : 'primary'} loading={busy} disabled={disabled || bad} onClick={make}>
-            <Plus className="h-4 w-4" /> {estimates.length ? 'Make another estimate' : 'Make internal estimate'}
+            <Plus className="h-4 w-4" /> {estimates.length ? 'Make another quotation' : 'Make quotation'}
           </Button>
           <p className="help w-full">{bad ? 'Type a number between -50 and 200, for example 5.' : 'Leave it empty for the bill rate. Every item rate goes up by this percentage; you can still change any line after.'}</p>
         </div>

@@ -237,21 +237,21 @@ function DistrictEditor({
         <Field label="GST state code" help="33 = Tamil Nadu">
           <Input value={d.stateCode ?? ''} inputMode="numeric" maxLength={2} onChange={(e) => set('stateCode', e.target.value)} />
         </Field>
-        <Field label="Number resets">
+        <Field label="Numbers start again">
           <select className="input" value={d.resetPeriod} onChange={(e) => set('resetPeriod', e.target.value)}>
             <option value="YEARLY">Yearly (1 April)</option>
             <option value="MONTHLY">Monthly</option>
             <option value="NEVER">Never</option>
           </select>
         </Field>
-        <Field label="Digits in number" help="4 gives 0001">
+        <Field label="Digits in the number" help="4 gives 0001">
           <NumberInput value={d.padWidth ?? 4} decimals={0} onChange={(v) => set('padWidth', v ?? 4)} className="text-left" />
         </Field>
         <label className="col-span-2 flex min-h-[44px] items-center gap-3 text-sm">
           <input type="checkbox" className="h-5 w-5 accent-navy-800" checked={!!d.active} onChange={(e) => set('active', e.target.checked)} /> Active
         </label>
-        <p className="col-span-2 mt-2 text-sm font-semibold text-ink">Header override (optional)</p>
-        <Field label="Address on PO header" className="col-span-2">
+        <p className="col-span-2 mt-2 text-sm font-semibold text-ink">Different address on the PO (optional)</p>
+        <Field label="Address at the top of the PO" className="col-span-2">
           <textarea className="input min-h-[72px]" value={d.headerAddress ?? ''} onChange={(e) => set('headerAddress', e.target.value)} />
         </Field>
         <Field label="Phone">
@@ -262,7 +262,7 @@ function DistrictEditor({
         </Field>
         {d.id && summary && (
           <>
-            <p className="col-span-2 mt-2 text-sm font-semibold text-ink">Next numbers (for moving from paper POs)</p>
+            <p className="col-span-2 mt-2 text-sm font-semibold text-ink">Next numbers (when moving from paper POs)</p>
             <Field label={`Next PO (now ${summary.PO.preview})`} help={`Must be above ${summary.PO.highestIssued}`}>
               <NumberInput value={nextPo} decimals={0} onChange={setNextPo} className="text-left" placeholder="Leave blank" />
             </Field>

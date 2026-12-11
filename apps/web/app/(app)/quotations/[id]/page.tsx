@@ -6,7 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import useSWR from 'swr';
 import { displayDate } from '@pow/core';
-import type { EntityQuotationContent } from '@pow/core';
+import type { EntityQuotationContent, EstimateHeader } from '@pow/core';
 import { api, fetcher } from '@/lib/api';
 import { saveLabel, useAutosave } from '@/lib/autosave';
 import { useSession } from '@/lib/session';
@@ -114,8 +114,25 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
         </div>
       ) : (
         <div className="mt-4 space-y-5">
+          <section className="card p-4" aria-label="Quotation header">
+            <h2 className="h-section mb-3">Quotation header</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {([
+                ['orgName', 'Organisation name'],
+                ['trustLine', 'Managed by line'],
+                ['address', 'Address'],
+                ['phones', 'Phone'],
+                ['email', 'Email'],
+                ['gstin', 'GSTIN'],
+              ] as [keyof EstimateHeader, string][]).map(([key, label]) => (
+                key === 'address'
+                  ? <Field key={key} label={label} className="sm:col-span-2"><textarea className="input min-h-[64px]" value={c.header?.[key] ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, orgName: c.header?.orgName ?? 'Amrita Vidyalayam', [key]: e.target.value || null } })} /></Field>
+                  : <Field key={key} label={label}><input className={`input${key === 'gstin' ? ' uppercase' : ''}`} maxLength={key === 'gstin' ? 20 : undefined} value={c.header?.[key] ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, orgName: c.header?.orgName ?? 'Amrita Vidyalayam', [key]: e.target.value || null } })} /></Field>
+              ))}
+            </div>
+          </section>
           <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Quotation">
-            <Field label="Issued by" help="Letterhead and GSTIN come from this organisation in Settings › Masters.">
+            <Field label="Issued by" help="Quotation header fields above can be changed for this document.">
               <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
                 <Lock className="h-4 w-4" /> {q.issuer.name}
               </div>

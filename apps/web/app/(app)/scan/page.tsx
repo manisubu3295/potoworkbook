@@ -202,7 +202,7 @@ function Scan() {
   }
 
   if (me && !can('upload')) {
-    return <EmptyState title="Viewing only" body="Your account can view bills and orders but not upload. Ask an admin if you need to scan bills." />;
+    return <EmptyState title="View only" body="You can see bills and orders but not upload. Ask an admin if you need to." />;
   }
 
   if (uploaded.length) return <Reading fileIds={uploaded} onMore={() => setUploaded([])} backTo={forBillId ? `/purchases/${forBillId}` : presetSiteId ? `/sites/${presetSiteId}${orderType ? `?type=${orderType}` : ''}` : null} />;
@@ -211,11 +211,11 @@ function Scan() {
     <div className="mx-auto max-w-2xl">
       <Stepper step={0} />
       <PageHeader
-        title={forBillId ? 'Add a vendor quotation' : orderType === 'WO' ? 'Upload bill for a Work Order' : orderType === 'PO' ? 'Upload bill for a Purchase Order' : t('scanBill')}
+        title={forBillId ? 'Add a shop’s quotation' : orderType === 'WO' ? 'Upload bill for a Work Order' : orderType === 'PO' ? 'Upload bill for a Purchase Order' : t('scanBill')}
         subtitle={
           forBillId
-            ? 'Photograph or pick the quotation the vendor actually sent. It is read like a bill and attached to this purchase.'
-            : 'Photograph the bill or pick the PDF the site sent. One PDF may hold several bills from the same store; they become one purchase.'
+            ? 'Take a photo of the quotation the shop sent, or pick the file. It is added to this bill.'
+            : 'Take a photo of the bill or pick the PDF. One PDF can hold several bills from the same shop; they are kept together.'
         }
       />
 
@@ -325,8 +325,8 @@ function Scan() {
           <div className="grid grid-cols-2 gap-2">
             {(
               [
-                ['BILL', 'Vendor bill', 'Bill or invoice for goods or work already supplied'],
-                ['QUOTATION', 'Quotation', 'A real quotation received from a vendor'],
+                ['BILL', 'Shop’s bill', 'Bill or invoice for goods or work already supplied'],
+                ['QUOTATION', 'Quotation', 'A quotation received from a shop'],
               ] as const
             ).map(([k, label, help]) => (
               <label key={k} className={clsx('flex min-h-[64px] cursor-pointer flex-col justify-center rounded-lg border px-3 py-2', kind === k ? 'border-navy-600 bg-navy-50 ring-1 ring-navy-600' : 'border-line')}>
@@ -444,7 +444,7 @@ function Reading({ fileIds, onMore, backTo }: { fileIds: string[]; onMore: () =>
       <PageHeader title={done ? 'Bills are ready to check' : 'Reading your bill…'} subtitle={done ? 'Open each bill, check the marked fields and save.' : 'Usually under a minute. You can leave this screen.'} />
       {notStarted && (
         <p className="mb-3 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">
-          Waiting for the reader. Your bill is saved and will be read when it is free. You can leave this screen. If it is still waiting after 10 minutes, tell your admin.
+          Waiting to be read. Your bill is saved. You can leave this screen. If nothing happens in 10 minutes, tell your admin.
         </p>
       )}
       {longRead && (
@@ -473,7 +473,7 @@ function Reading({ fileIds, onMore, backTo }: { fileIds: string[]; onMore: () =>
                   <div className="h-full bg-navy-700 transition-all duration-700" style={{ width: `${Math.max(5, f.progress)}%` }} />
                 </div>
               )}
-              {f?.status === 'FAILED' && <p className="mt-1 text-xs text-ink-muted">The file could not be read automatically. Open it to enter the bill by hand.</p>}
+              {f?.status === 'FAILED' && <p className="mt-1 text-xs text-ink-muted">The file could not be read. Open it and type the bill in.</p>}
             </li>
           );
         })}
@@ -483,7 +483,7 @@ function Reading({ fileIds, onMore, backTo }: { fileIds: string[]; onMore: () =>
           {bills.map((b) => (
             <li key={b.id}>
               <Link href={`/bills/${b.id}`} className="flex min-h-[56px] items-center justify-between px-4 py-2 hover:bg-navy-50/50">
-                <span className="text-sm font-medium">{b.vendorName ?? 'Vendor not read'}{b.billNo ? ` · Bill ${b.billNo}` : ''}</span>
+                <span className="text-sm font-medium">{b.vendorName ?? 'Shop not read yet'}{b.billNo ? ` · Bill ${b.billNo}` : ''}</span>
                 <span className="text-sm font-semibold text-navy-700">Check →</span>
               </Link>
             </li>

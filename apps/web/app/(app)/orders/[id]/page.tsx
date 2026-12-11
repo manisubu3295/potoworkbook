@@ -43,6 +43,8 @@ interface OrderResponse {
   template: { templateId: string; version: number } | null;
   estimates: EstimateRow[];
   referenceOptions: { kind: 'QUOTATION' | 'ESTIMATE'; label: string; text: string; date: string | null }[];
+  /** older orders of this site still without a number: approve them first to keep numbers in date order */
+  olderWaiting?: { id: string; draftRef: string; docDate: string; status: string }[];
   workbookRows: number;
   createdByName?: string;
   approvedByName?: string;
@@ -158,8 +160,11 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
     <div className="mx-auto max-w-4xl pb-32">
       {order.billId && <Stepper step={order.status === 'APPROVED' ? 4 : 3} />}
       {order.site && (
-        <Link href={`/sites/${order.site.id}?type=${order.type}`} className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
-          <ChevronLeft className="h-4 w-4" /> {order.site.name}
+        <Link
+          href={order.billId ? `/purchases/${order.billId}` : `/sites/${order.site.id}`}
+          className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800"
+        >
+          <ChevronLeft className="h-4 w-4" /> {order.billId ? 'All steps for this bill' : order.site.name}
         </Link>
       )}
       <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
@@ -200,7 +205,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
       )}
       {amending && (
         <p className="mt-3 flex items-center gap-2 rounded-lg border border-navy-200 bg-navy-50 px-3 py-2 text-sm">
-          <Pencil className="h-4 w-4" /> Amending. Saving creates revision R{order.revision + 1}; the number stays the same and the workbook gets adjusting entries.
+          <Pencil className="h-4 w-4" /> You are changing an approved order. The number stays the same; the PDF will show R{order.revision + 1}.
         </p>
       )}
 
@@ -213,25 +218,12 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
       ) : (
         <div className="mt-4 space-y-5">
           <section className="card grid gap-4 p-4 sm:grid-cols-2" aria-label="Document">
-            <Field label="Title">
-              <input className="input" value={c.title} readOnly={!editable} onChange={(e) => setC({ title: e.target.value })} />
-            </Field>
-            <Field label="Header template">
-              <select className="input" value={doc.templateId ?? ''} disabled={!order.canEdit} onChange={(e) => change((d) => ({ ...d, templateId: e.target.value || null }))}>
-                {order.templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                    {t.isDefault ? ' (default)' : ''}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Order date" help="Set by the system on the day the order is made. It cannot be changed.">
+            <Field label="Order date" help="Filled in automatically.">
               <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
                 <Lock className="h-4 w-4" /> {fmt(order.docDate)}
               </div>
             </Field>
-            <Field label="Bill date" help={order.billDateLocked ? 'The date printed on the vendor’s bill.' : 'The date on the vendor’s bill, if there is one.'}>
+            <Field label="Bill date" help={order.billDateLocked ? 'The date on the shop’s bill.' : 'The date on the shop’s bill, if there is one.'}>
               {order.billDateLocked ? (
                 <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
                   <Lock className="h-4 w-4" /> {fmt(doc.billDate)}
@@ -244,13 +236,13 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
 
           <section className="card space-y-3 p-4" aria-labelledby="vendor-h">
             <h2 id="vendor-h" className="h-section">
-              {isWO ? 'Contractor' : 'Vendor'}
+              {isWO ? 'Contractor' : 'Shop'}
             </h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Name">
                 <input className="input" value={c.vendor?.name ?? ''} readOnly={!editable} onChange={(e) => setC({ vendor: { ...c.vendor, name: e.target.value } })} />
               </Field>
-              <Field label="GSTIN">
+              <Field label="GST number">
                 <input className="input uppercase" maxLength={15} value={c.vendor?.gstin ?? ''} readOnly={!editable} onChange={(e) => setC({ vendor: { ...c.vendor, gstin: e.target.value.toUpperCase() || null } })} />
               </Field>
               <Field label="Address" className="sm:col-span-2">
@@ -270,7 +262,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               Reference
             </h2>
             {editable && order.referenceOptions?.length > 0 && (
-              <Field label="Refer to" help="Fills the reference line and date from the chosen document">
+              <Field label="Refer to" help="Fills in the reference line and date for you">
                 <select
                   className="input"
                   value=""
@@ -279,7 +271,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
                     if (r) setC({ referenceText: r.text, referenceDate: r.date });
                   }}
                 >
-                  <option value="">Choose a quotation or estimate…</option>
+                  <option value="">Choose a quotation…</option>
                   {order.referenceOptions.map((r, i) => (
                     <option key={i} value={i}>
                       {r.label}
@@ -305,8 +297,8 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               <Field label="Indent no.">
                 <input className="input" value={c.indentNo ?? ''} readOnly={!editable} onChange={(e) => setC({ indentNo: e.target.value || null })} />
               </Field>
-              <Field label="Site name on the document">
-                <input className="input" value={c.siteName ?? ''} readOnly={!editable} onChange={(e) => setC({ siteName: e.target.value || null })} />
+              <Field label="Indent date">
+                <input className="input" type="date" value={c.indentDate ?? ''} readOnly={!editable} onChange={(e) => setC({ indentDate: e.target.value || null })} />
               </Field>
               <Field label="Subject" className="sm:col-span-2">
                 <input className="input" value={c.subject ?? ''} readOnly={!editable} onChange={(e) => setC({ subject: e.target.value || null })} />
@@ -322,16 +314,32 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
           <details className="card group p-4">
             <summary className="flex min-h-[32px] cursor-pointer list-none items-center justify-between text-sm">
               <span>
-                <span className="h-section">Addresses and letterhead</span>
-                <span className="text-ink-muted"> · bill to {c.billTo?.name ?? '—'}</span>
+                <span className="h-section">More details</span>
+                <span className="text-ink-muted"> · title, letterhead, addresses</span>
               </span>
               <ChevronRight className="h-4 w-4 transition group-open:rotate-90" />
             </summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Field label="Title on the document">
+                <input className="input" value={c.title} readOnly={!editable} onChange={(e) => setC({ title: e.target.value })} />
+              </Field>
+              <Field label="Letterhead design">
+                <select className="input" value={doc.templateId ?? ''} disabled={!order.canEdit} onChange={(e) => change((d) => ({ ...d, templateId: e.target.value || null }))}>
+                  {order.templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                      {t.isDefault ? ' (usual)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Site name on the document" className="sm:col-span-2">
+                <input className="input" value={c.siteName ?? ''} readOnly={!editable} onChange={(e) => setC({ siteName: e.target.value || null })} />
+              </Field>
               <Field label="Bill to: name">
                 <input className="input" value={c.billTo?.name ?? ''} readOnly={!editable} onChange={(e) => setC({ billTo: { ...c.billTo, name: e.target.value || null } })} />
               </Field>
-              <Field label="Bill to: GSTIN">
+              <Field label="Bill to: GST number">
                 <input className="input uppercase" maxLength={15} value={c.billTo?.gstin ?? ''} readOnly={!editable} onChange={(e) => setC({ billTo: { ...c.billTo, gstin: e.target.value.toUpperCase() || null } })} />
               </Field>
               <Field label="Bill to: address">
@@ -346,14 +354,14 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               <Field label="Letterhead: organisation name">
                 <input className="input" value={c.header?.orgName ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, orgName: e.target.value } })} />
               </Field>
-              <Field label="Letterhead: trust line">
+              <Field label="Letterhead: line under the name">
                 <input className="input" value={c.header?.trustLine ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, trustLine: e.target.value || null } })} />
               </Field>
-              <Field label="Letterhead: address" help="Blank uses the template / district address">
+              <Field label="Letterhead: address" help="Leave empty to use the usual address">
                 <textarea className="input min-h-[48px]" value={c.header?.address ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, address: e.target.value || null } })} />
               </Field>
               <div className="grid gap-3">
-                <Field label="Letterhead: phones">
+                <Field label="Letterhead: phone">
                   <input className="input" value={c.header?.phones ?? ''} readOnly={!editable} onChange={(e) => setC({ header: { ...c.header, phones: e.target.value || null } })} />
                 </Field>
                 <Field label="Letterhead: email">
@@ -372,11 +380,16 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
             onRemoved={(msg, undo) => toast.ok(msg, { undo })}
           />
 
-          <section className="card space-y-3 p-4" aria-labelledby="terms-h">
-            <div className="flex items-center justify-between">
-              <h2 id="terms-h" className="h-section">
-                Terms
-              </h2>
+          <details className="card group space-y-3 p-4">
+            <summary className="flex min-h-[32px] cursor-pointer list-none items-center justify-between text-sm">
+              <span>
+                <span className="h-section">Terms, notes and signature</span>
+                <span className="text-ink-muted"> · {(c.terms ?? []).length} term(s)</span>
+              </span>
+              <ChevronRight className="h-4 w-4 transition group-open:rotate-90" />
+            </summary>
+            <div className="mt-3 flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Terms</h3>
               {editable && (
                 <Button variant="ghost" className="min-h-[40px]" onClick={() => setC({ terms: [...(c.terms ?? []), ''] })}>
                   <Plus className="h-4 w-4" /> Add term
@@ -409,24 +422,24 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               <textarea className="input min-h-[64px]" value={c.notes ?? ''} readOnly={!editable} onChange={(e) => setC({ notes: e.target.value || null })} />
             </Field>
             <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Signatory label">
+              <Field label="Signature heading">
                 <input className="input" value={c.signatory?.label ?? ''} readOnly={!editable} onChange={(e) => setC({ signatory: { ...c.signatory, label: e.target.value } })} />
               </Field>
-              <Field label="Signatory name">
+              <Field label="Signed by">
                 <input className="input" value={c.signatory?.name ?? ''} readOnly={!editable} onChange={(e) => setC({ signatory: { ...c.signatory, label: c.signatory?.label ?? '', name: e.target.value || null } })} />
               </Field>
               <Field label="Designation">
                 <input className="input" value={c.signatory?.designation ?? ''} readOnly={!editable} onChange={(e) => setC({ signatory: { ...c.signatory, label: c.signatory?.label ?? '', designation: e.target.value || null } })} />
               </Field>
             </div>
-          </section>
+          </details>
 
           {!order.billId && (
             <section className="card p-4" aria-labelledby="nq-h">
               <h2 id="nq-h" className="h-section">
                 Quotation
               </h2>
-              <Field label="No quotation? Note why" help="Only needed if there is no estimate or quotation." className="mt-2">
+              <Field label="No quotation? Note why" help="Only needed if there is no quotation." className="mt-2">
                 <textarea className="input min-h-[56px]" value={doc.noQuotationReason ?? ''} readOnly={!order.canEdit} onChange={(e) => change((d) => ({ ...d, noQuotationReason: e.target.value || null }))} />
               </Field>
             </section>
@@ -442,16 +455,16 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2">
           <div className="mr-auto">
             <p className="text-xs text-ink-muted">
-              Taxable {inr(totals.taxable)} · GST {inr(totals.totalTax)}
+              Before GST {inr(totals.taxable)} · GST {inr(totals.totalTax)}
             </p>
             <p className="text-lg font-semibold tabular-nums">{inr(totals.grandTotal)}</p>
           </div>
           {amending ? (
             <>
               <Button variant="secondary" onClick={() => (setAmending(false), setDoc({ ...doc, content: order.content }))}>
-                Discard
+                Undo changes
               </Button>
-              <Button onClick={() => setConfirm('amend')}>Save revision R{order.revision + 1}</Button>
+              <Button onClick={() => setConfirm('amend')}>Save changes</Button>
             </>
           ) : (
             <>
@@ -468,7 +481,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
                     }
                   }}
                 >
-                  <Copy className="h-4 w-4" /> Clone
+                  <Copy className="h-4 w-4" /> Make a copy
                 </Button>
               )}
               {order.canCancel && (
@@ -478,7 +491,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               )}
               {order.canAmend && (
                 <Button variant="secondary" onClick={() => (setAmending(true), setView('edit'))}>
-                  <Pencil className="h-4 w-4" /> Amend
+                  <Pencil className="h-4 w-4" /> Change
                 </Button>
               )}
               {order.canApprove && (
@@ -504,28 +517,32 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
       <ConfirmDialog
         open={confirm === 'approve'}
         title={`Approve this ${isWO ? 'Work Order' : 'Purchase Order'}?`}
-        body={`It gets the next ${order.district?.name ?? ''} number and its lines go to the workbook. Approval cannot be undone; later changes need an amendment with a reason.`}
-        confirmLabel="Approve and number"
+        body={`${
+          order.olderWaiting?.length
+            ? `Older orders of this site are still waiting (${order.olderWaiting.map((x) => x.draftRef).join(', ')}). Approve those first to keep the numbers in date order. `
+            : ''
+        }It gets its number and the items go to the workbook and stock. This cannot be undone.`}
+        confirmLabel="Approve"
         onConfirm={() => act('approve', undefined, 'Approved: {number}')}
         onClose={() => setConfirm(null)}
       />
       <ReasonDialog
         open={confirm === 'cancel'}
         title="Cancel this order?"
-        body="The number stays used and is marked Cancelled. Workbook entries are reversed. This cannot be undone."
+        body="The order is marked Cancelled and its number is not used again. Its items are taken off the workbook. This cannot be undone."
         label="Cancel order"
         danger
         onSubmit={(reason) => act('cancel', { reason }, 'Order cancelled')}
         onClose={() => setConfirm(null)}
       />
-      <ReasonDialog open={confirm === 'return'} title="Send back to the creator?" body="It returns to draft so it can be corrected." label="Send back" onSubmit={(reason) => act('return', { reason }, 'Sent back')} onClose={() => setConfirm(null)} />
+      <ReasonDialog open={confirm === 'return'} title="Send back for corrections?" body="The person who made it can correct it and send it again." label="Send back" onSubmit={(reason) => act('return', { reason }, 'Sent back')} onClose={() => setConfirm(null)} />
       <ReasonDialog
         open={confirm === 'amend'}
-        title={`Save revision R${order.revision + 1}?`}
-        body="The number stays the same; the PDF shows the revision. The workbook gets adjusting entries."
-        label="Save revision"
+        title="Save the changes?"
+        body={`The number stays the same and the PDF shows R${order.revision + 1}. The workbook is corrected.`}
+        label="Save changes"
         onSubmit={async (reason) => {
-          const r = await act('amend', { reason, content: doc.content }, `Saved revision R${order.revision + 1}`);
+          const r = await act('amend', { reason, content: doc.content }, 'Changes saved');
           if (r) setAmending(false);
         }}
         onClose={() => setConfirm(null)}
@@ -545,7 +562,7 @@ function ReasonDialog({ open, title, body, label, danger, onSubmit, onClose }: {
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            Keep
+            Go back
           </Button>
           <Button variant={danger ? 'danger' : 'primary'} disabled={reason.trim().length < 3} onClick={() => onSubmit(reason.trim())}>
             {label}
@@ -554,7 +571,7 @@ function ReasonDialog({ open, title, body, label, danger, onSubmit, onClose }: {
       }
     >
       <p className="mb-3 text-sm text-ink-muted">{body}</p>
-      <Field label="Reason" help="Required. It is kept in the history.">
+      <Field label="Reason" help="Needed. It is saved with the order.">
         <textarea className="input min-h-[64px]" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
       </Field>
     </Modal>
@@ -603,7 +620,7 @@ function Attachments({ order, reload }: { order: OrderResponse; reload: () => vo
         {order.bill && (
           <li>
             <Link href={`/bills/${order.bill.id}`} className="text-navy-700 underline-offset-2 hover:underline">
-              Vendor bill {order.bill.billNo ?? ''} ({fmt(order.bill.billDate)})
+              Bill {order.bill.billNo ?? ''} ({fmt(order.bill.billDate)})
             </Link>
           </li>
         )}
@@ -617,7 +634,7 @@ function Attachments({ order, reload }: { order: OrderResponse; reload: () => vo
         {order.bill && (
           <li>
             <Link href={`/purchases/${order.bill.id}`} className="text-navy-700 underline-offset-2 hover:underline">
-              All quotations for this purchase
+              All steps for this bill
             </Link>
           </li>
         )}
@@ -634,6 +651,19 @@ function Attachments({ order, reload }: { order: OrderResponse; reload: () => vo
     </section>
   );
 }
+
+const ACTION_WORDS: Record<string, string> = {
+  CREATE: 'made',
+  EDIT: 'changed',
+  UPDATE: 'changed',
+  SUBMIT: 'sent for approval',
+  RETURN: 'sent back',
+  APPROVE: 'approved',
+  AMEND: 'changed after approval',
+  CANCEL: 'cancelled',
+  EXPORT: 'downloaded',
+  CLONE: 'copied',
+};
 
 function HistoryPanel({ order }: { order: OrderResponse }) {
   const [open, setOpen] = useState(false);
@@ -660,7 +690,7 @@ function HistoryPanel({ order }: { order: OrderResponse }) {
       <ul className="mt-3 space-y-1 text-xs text-ink-muted">
         {(data ?? []).map((l) => (
           <li key={l.id}>
-            {new Date(l.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} · {l.action.toLowerCase()} · {l.user ?? 'system'}
+            {new Date(l.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} · {ACTION_WORDS[l.action] ?? l.action.toLowerCase()} · {l.user ?? 'the app'}
           </li>
         ))}
         {open && !data && <li>Loading…</li>}
@@ -669,14 +699,14 @@ function HistoryPanel({ order }: { order: OrderResponse }) {
   );
 }
 
-/** S8: the purchase file. Internal estimate, workbook entries and the single PDF with every document of this purchase. */
+/** S8: the purchase file. Quotation, workbook entries and the single PDF with every document of this purchase. */
 function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange: () => Promise<unknown> }) {
   const { can } = useSession();
   return (
     <section className="card mt-4 p-4" aria-labelledby="pf-h">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="pf-h" className="h-section">
-          Purchase file
+          Download everything
         </h2>
         <div className="flex flex-wrap gap-2">
           <a href={`/api/orders/${order.id}/reports.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
@@ -688,19 +718,19 @@ function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange
         </div>
       </div>
       <p className="help mt-1">
-        4 reports, each with its own heading and footer: internal estimate, bill, {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook.{' '}
+        Quotation, bill, {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook in one file.{' '}
         <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="font-medium text-navy-700 underline">
-          Full file with quotations and the scanned bill
+          With the scanned bill pages too
         </a>
       </p>
 
-      <h3 className="mt-4 text-sm font-semibold">Internal estimates</h3>
+      <h3 className="mt-4 text-sm font-semibold">Quotations</h3>
       <EstimateList estimates={order.estimates} createUrl={`/orders/${order.id}/estimate`} canCreate={order.status !== 'CANCELLED' && can('createDraft')} onCreated={onChange} />
 
       <div className="mt-4 flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
         <span className="min-w-0 flex-1">
           <span className="block font-medium">Workbook rows</span>
-          <span className="block text-xs text-ink-muted">{order.workbookRows ? `${order.workbookRows} row${order.workbookRows === 1 ? '' : 's'}` : 'Added after approval'}</span>
+          <span className="block text-xs text-ink-muted">{order.workbookRows ? `${order.workbookRows} row${order.workbookRows === 1 ? '' : 's'}` : 'Filled in when the order is approved'}</span>
         </span>
         {order.workbookRows > 0 && (
           <Link href={`/workbook?orderId=${order.id}`} className="btn-ghost min-h-[40px]">

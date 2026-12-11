@@ -123,6 +123,45 @@ describe('numbering', () => {
     expect(seqs).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
   });
 
+  it('a {SITE} pattern numbers each site on its own: AV/KK/01, AV/KK/02, AV/NG/01', async () => {
+    const tn = await ctx.prisma.district.findFirstOrThrow({ where: { code: 'TN' }, include: { entity: true } });
+    const svc = ctx.app.get(NumberingService);
+    const old = tn.entity.poPattern;
+    await ctx.prisma.entity.update({ where: { id: tn.entityId }, data: { poPattern: '{ENTITY}/{SITE}/{SEQ}' } });
+    try {
+      const stamp = Date.now() % 100000;
+      const a = await ctx.prisma.site.create({ data: { name: `Code A ${stamp}`, districtId: tn.id, code: null } });
+      const b = await ctx.prisma.site.create({ data: { name: `Code B ${stamp}`, districtId: tn.id, code: 'NGX' } });
+      const date = new Date();
+      const run = (siteId: string) => ctx.prisma.$transaction((tx) => svc.allocate(tx, { entityId: tn.entityId, districtId: tn.id, siteId, docType: 'PO', date }));
+      // no code yet: refused with a hint
+      await expect(run(a.id)).rejects.toMatchObject({ message: expect.stringContaining('no site code') });
+      await ctx.prisma.site.update({ where: { id: a.id }, data: { code: 'KKX' } });
+      const pad = (n: number) => String(n).padStart(Math.max(1, tn.padWidth), '0');
+      expect((await run(a.id)).number).toBe(`AV/KKX/${pad(1)}`);
+      expect((await run(a.id)).number).toBe(`AV/KKX/${pad(2)}`);
+      expect((await run(b.id)).number).toBe(`AV/NGX/${pad(1)}`);
+      // site code must be free across the organisation
+      const dup = await ctx.http().put(`/sites/${b.id}/setup`).set(auth(ctx.adminToken)).send({ code: 'kkx', address: 'Site road', billingAddress: 'Office road' });
+      expect(dup.status).toBe(409);
+      const bad = await ctx.http().put(`/sites/${b.id}/setup`).set(auth(ctx.adminToken)).send({ code: 'K1', address: 'Site road', billingAddress: 'Office road' });
+      expect(bad.status).toBe(400);
+    } finally {
+      await ctx.prisma.entity.update({ where: { id: tn.entityId }, data: { poPattern: old } });
+    }
+  });
+
+  it('staff can add a site with its code; names stay unique in the district', async () => {
+    const staff = await makeUser(ctx, 'STAFF', ['TN']);
+    const tn = await ctx.prisma.district.findFirstOrThrow({ where: { code: 'TN' } });
+    const name = `Chennai - Kovur ${Date.now() % 100000}`;
+    const r = await ctx.http().post('/workspace/sites').set(auth(staff.token)).send({ name, districtId: tn.id, code: 'kvr' });
+    expect(r.status).toBe(201);
+    expect(r.body.code).toBe('KVR');
+    const again = await ctx.http().post('/workspace/sites').set(auth(staff.token)).send({ name: name.toUpperCase(), districtId: tn.id });
+    expect(again.status).toBe(409);
+  });
+
   it('Super Admin can set the next number but not at or below the highest issued', async () => {
     const tn = await ctx.prisma.district.findFirstOrThrow({ where: { code: 'TN' } });
     const low = await ctx.http().put(`/districts/${tn.id}/numbering/PO`).set(auth(ctx.adminToken)).send({ nextValue: 50 });

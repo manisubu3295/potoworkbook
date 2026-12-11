@@ -10,7 +10,7 @@ import { esc, fonts, money, nl, qty, RenderDoc } from './render';
  * Prepared by / Order placed by / Approved by.
  * The Cancelled and Draft marks are kept.
  */
-export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null }): string {
+export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null; indentDate?: string | null; location?: string | null }): string {
   const lh = d.letterhead;
   const th = d.template.theme;
   const isDraft = d.status === 'DRAFT' || d.status === 'PENDING_APPROVAL';
@@ -21,7 +21,16 @@ export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null })
     `<div class="pbox"><div class="pl">${esc(title)}</div>${lines.filter(Boolean).join('<br>')}</div>`;
   const up = (s?: string | null) => (s ? nl(s.toUpperCase()) : null);
 
-  const to = box('TO:-', [up(d.party.name), up(d.party.address), d.party.gstin ? `GSTIN: ${esc(d.party.gstin)}` : null, d.party.phone ? `PH: ${esc(d.party.phone)}` : null]);
+  const to = box('TO:-', [
+    up(d.party.name),
+    up(d.party.address),
+    d.party.gstin ? `GSTIN: ${esc(d.party.gstin)}` : null,
+    d.party.phone ? `PH: ${esc(d.party.phone)}` : null,
+    `<span class="pd">${d.kind === 'WO' ? 'WO' : 'PO'} DATE : <b>${esc(displayDate(d.docDate))}</b></span>`,
+  ]);
+  const indentRef = [d.indentNo ? `Indent No Reference : ${esc(d.indentNo.toUpperCase())}` : '', d.indentDate ? `Indent Date : ${esc(displayDate(d.indentDate))}` : '']
+    .filter(Boolean)
+    .join(' &nbsp;&nbsp; ');
   const billTo = box('BILL TO:', [up(d.billTo?.name), up(d.billTo?.address), d.billTo?.gstin ? `GSTIN: ${esc(d.billTo.gstin)}` : null]);
   const deliver = box('DELIVER TO:', [up(d.deliverTo)]);
 
@@ -88,6 +97,7 @@ table.it tr.sum td.k { font-weight: 600; }
 table.it tr.fin td { font-weight: 700; font-size: 9.4pt; }
 thead { display: table-header-group; } tr { page-break-inside: avoid; }
 .indent { margin: 14px 0 8px; font-size: 9.6pt; }
+.pd { display: inline-block; margin-top: 4px; }
 .terms { border: 1.2px solid #222; border-radius: 10px; padding: 6px 12px 8px; font-size: 8.6pt; page-break-inside: avoid; }
 .terms .tl { margin-bottom: 4px; }
 .terms .tg { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px 14px; }
@@ -111,7 +121,7 @@ ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" 
   </div>
   <div class="tbox">
     <div class="tt">${esc(d.title.toUpperCase())}</div>
-    <div class="nb">${label}: <b>${esc(numberText)}</b><br>DATE : <b>${esc(displayDate(d.docDate))}</b></div>
+    <div class="nb">${label}: <b>${esc(numberText)}</b><br>DATE : <b>${esc(displayDate(d.docDate))}</b>${d.indentDate ? `<br>INDENT DATE : <b>${esc(displayDate(d.indentDate))}</b>` : ''}${d.location ? `<br>LOCATION : <b>${esc(d.location.toUpperCase())}</b>` : ''}</div>
   </div>
 </div>
 ${
@@ -134,7 +144,7 @@ ${d.period ? `<div class="ref"><b>Period:</b> ${esc(d.period)}</div>` : ''}
     <tr class="fin"><td colspan="6">FINAL TOTAL Rs. ${esc((d.amountInWords || '').toUpperCase())}</td><td class="r">${money(d.totals.grandTotal)}${d.totals.overridden.includes('grandTotal') ? ' &#128274;' : ''}</td></tr>
   </tbody>
 </table>
-${d.indentNo ? `<div class="indent">Indent No Reference : ${esc(d.indentNo.toUpperCase())}</div>` : '<div class="indent"></div>'}
+<div class="indent">${indentRef}</div>
 ${d.notes ? `<div class="ref"><b>Notes:</b> ${nl(d.notes)}</div>` : ''}
 ${terms}
 <div class="signs"><div>Prepared by</div><div>Order Placed by</div><div>Approved by</div></div>

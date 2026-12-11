@@ -27,13 +27,13 @@ interface Report {
 }
 
 const REPORTS = [
-  { kind: 'po-register', title: 'PO / WO register', body: 'Every numbered order by district, with cancelled ones marked.' },
-  { kind: 'vendor-spend', title: 'Store-wise spend', body: 'Approved orders totalled by store or vendor.' },
-  { kind: 'site-spend', title: 'Site-wise spend', body: 'Approved orders totalled by site.' },
-  { kind: 'gst-summary', title: 'GST summary', body: 'Taxable value, CGST, SGST and IGST by rate and by GSTIN.' },
-  { kind: 'pending-approvals', title: 'Pending approvals', body: 'Orders waiting for an Admin, oldest first.' },
-  { kind: 'cancelled', title: 'Cancelled orders', body: 'With who cancelled, when and why.' },
-  { kind: 'extraction', title: 'Bill reading', body: 'How bills were read, totals-check pass rate and fixes needed.' },
+  { kind: 'po-register', title: 'PO / WO register', body: 'Every approved order, with cancelled ones marked.' },
+  { kind: 'vendor-spend', title: 'Spend by shop', body: 'How much was spent at each shop.' },
+  { kind: 'site-spend', title: 'Spend by site', body: 'How much was spent at each site.' },
+  { kind: 'gst-summary', title: 'GST summary', body: 'GST paid, by rate and by shop.' },
+  { kind: 'pending-approvals', title: 'Waiting for approval', body: 'Orders still to be approved, oldest first.' },
+  { kind: 'cancelled', title: 'Cancelled orders', body: 'Who cancelled, when and why.' },
+  { kind: 'extraction', title: 'Bill reading', body: 'How well the app read the bills, and how many needed fixing.' },
 ];
 
 const cell = (v: any, t?: ColType) => {
@@ -81,10 +81,10 @@ function Reports() {
           <p className="text-sm text-ink-muted">{def.body}</p>
         </div>
 <div className="flex w-full flex-wrap gap-2 sm:order-last sm:w-auto">
-        <a href={`/api/purchase-files/export.xlsx?${new URLSearchParams(Object.entries({ fy: f.fy, from: f.from, to: f.to, districtId: f.districtId, siteId: f.siteId, type: f.type }).filter(([, v]) => v) as [string, string][]).toString()}`} className="btn-secondary min-h-[44px]" title="Bill, estimate, order and workbook, one sheet each">
+        <a href={`/api/purchase-files/export.xlsx?${new URLSearchParams(Object.entries({ fy: f.fy, from: f.from, to: f.to, districtId: f.districtId, siteId: f.siteId, type: f.type }).filter(([, v]) => v) as [string, string][]).toString()}`} className="btn-secondary min-h-[44px]" title="Bill, quotation, order and workbook, one sheet each">
           <FileSpreadsheet className="h-4 w-4" /> Everything in one Excel
         </a>
-        <a href={`/api/purchase-files/export.pdf?${new URLSearchParams(Object.entries({ fy: f.fy, from: f.from, to: f.to, districtId: f.districtId, siteId: f.siteId, type: f.type }).filter(([, v]) => v) as [string, string][]).toString()}`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]" title="Bill, estimate, order and workbook, one sheet each">
+        <a href={`/api/purchase-files/export.pdf?${new URLSearchParams(Object.entries({ fy: f.fy, from: f.from, to: f.to, districtId: f.districtId, siteId: f.siteId, type: f.type }).filter(([, v]) => v) as [string, string][]).toString()}`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]" title="Bill, quotation, order and workbook, one sheet each">
           <FileDown className="h-4 w-4" /> Everything in one PDF
         </a>
         </div>

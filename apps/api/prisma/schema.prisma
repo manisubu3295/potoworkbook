@@ -160,12 +160,14 @@ model NumberSequence {
   districtId    String
   docType       DocType
   periodKey     String
+  /// "" for a district series; the site id when the pattern carries {SITE}
+  scope         String   @default("")
   nextValue     Int      @default(1)
   highestIssued Int      @default(0)
   updatedAt     DateTime @updatedAt
   district      District @relation(fields: [districtId], references: [id])
 
-  @@unique([entityId, districtId, docType, periodKey])
+  @@unique([entityId, districtId, docType, periodKey, scope])
 }
 
 /// Every number ever issued. Unique constraint guarantees no reuse.
@@ -175,6 +177,7 @@ model IssuedNumber {
   districtId String
   docType    DocType
   periodKey  String
+  scope      String   @default("")
   seq        Int
   number     String
   orderId    String?
@@ -182,14 +185,16 @@ model IssuedNumber {
   issuedAt   DateTime @default(now())
   issuedById String?
 
-  @@unique([entityId, docType, number])
-  @@unique([entityId, districtId, docType, periodKey, seq])
+  @@unique([entityId, docType, periodKey, number])
+  @@unique([entityId, districtId, docType, periodKey, scope, seq])
 }
 
 model Site {
   id             String    @id @default(cuid())
   districtId     String
   name           String
+  /// 2-3 letter code used in order numbers ({SITE}), e.g. KK
+  code           String?
   /// site (delivery) address
   address        String?
   contact        String?

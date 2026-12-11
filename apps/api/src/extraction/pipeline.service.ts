@@ -282,7 +282,7 @@ export class PipelineService {
       ...(excludeId ? { id: { not: excludeId } } : {}),
     };
     if (!gstin && !date) return null;
-    return this.prisma.bill.findFirst({ where, select: { id: true, billNo: true, status: true, createdAt: true }, orderBy: { createdAt: 'asc' } });
+    return this.prisma.bill.findFirst({ where, select: { id: true, billNo: true, status: true, createdAt: true, duplicateOfId: true }, orderBy: { createdAt: 'asc' } });
   }
 }
 

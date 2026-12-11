@@ -38,12 +38,12 @@ interface Stats {
 }
 
 const MODES: { value: Mode; title: string; body: string }[] = [
-  { value: 'RULES_THEN_AI', title: 'Rules, then AI (recommended)', body: 'Read the bill locally. Only bills whose totals do not add up go to the AI reader.' },
-  { value: 'RULES_ONLY', title: 'Rules only', body: 'Nothing leaves the server. Bills that fail the check open for typing.' },
-  { value: 'AI_ONLY', title: 'AI for every bill', body: 'Every bill goes to the AI reader. Highest cost.' },
-  { value: 'MANUAL', title: 'Manual entry', body: 'Do not read bills automatically; staff type every bill.' },
+  { value: 'RULES_THEN_AI', title: 'Read here first, then AI (recommended)', body: 'The app reads the bill itself. Only bills whose totals do not add up are sent to the AI.' },
+  { value: 'RULES_ONLY', title: 'Read here only', body: 'Bills never leave your server. Bills that do not add up are typed in by staff.' },
+  { value: 'AI_ONLY', title: 'AI for every bill', body: 'Every bill is sent to the AI. Costs the most.' },
+  { value: 'MANUAL', title: 'Type every bill', body: 'Bills are not read automatically; staff type them in.' },
 ];
-const PATH_NAME: Record<string, string> = { RULES: 'PDF / Word text', OCR: 'Scan (OCR)', AI: 'AI reader', MANUAL: 'Typed by staff' };
+const PATH_NAME: Record<string, string> = { RULES: 'PDF / Word text', OCR: 'Scan', AI: 'AI reader', MANUAL: 'Typed by staff' };
 
 /** S19: how bills are read, and how well. */
 export default function ExtractionSettingsPage() {
@@ -80,7 +80,7 @@ export default function ExtractionSettingsPage() {
   const finalTotal = stats?.finalPath.reduce((s, p) => s + p.count, 0) ?? 0;
   return (
     <div className="mx-auto max-w-3xl space-y-5 pb-24">
-      <PageHeader title="Bill reading" subtitle="How bills are read, which services are used, and how accurate it has been." />
+      <PageHeader title="Bill reading" subtitle="How bills are read, and how well it has worked." />
 
       {/* engine health */}
       <section className="card p-4">
@@ -91,13 +91,13 @@ export default function ExtractionSettingsPage() {
           </Button>
         </div>
         <ul className="grid gap-2 sm:grid-cols-2">
-          <Health ok={status.extractorOnline} label="Reader service" detail={status.extractorOnline ? 'Online' : 'Not reachable: uploads will wait and retry'} />
+          <Health ok={status.extractorOnline} label="Bill reader" detail={status.extractorOnline ? 'Online' : 'Not running: new bills will wait until it is back'} />
           <Health
             ok={!!status.queue && (status.queue.inline || status.queue.workers > 0)}
-            label="Reading worker"
-            detail={!status.queue ? 'Queue not reachable' : status.queue.inline ? 'Runs inside the API' : `${status.queue.workers} running · ${status.queue.waiting} waiting · ${status.queue.active} reading now`}
+            label="Background reading"
+            detail={!status.queue ? 'Not running' : status.queue.inline ? 'Runs inside the API' : `${status.queue.workers} running · ${status.queue.waiting} waiting · ${status.queue.active} reading now`}
           />
-          <Health ok={status.tesseract} label="Tesseract OCR (English + Tamil)" detail={status.tesseract ? 'Ready' : 'Not available'} />
+          <Health ok={status.tesseract} label="Scan reading (English + Tamil)" detail={status.tesseract ? 'Ready' : 'Not available'} />
           <Health ok={status.ai} off={!status.ai} label="AI reader (Gemini Flash)" detail={status.ai ? `Ready · ${status.aiModel}` : 'Not configured: set GEMINI_API_KEY for the API and worker'} />
         </ul>
         {status.warnings.map((w) => (
@@ -109,21 +109,21 @@ export default function ExtractionSettingsPage() {
 
       {/* settings */}
       <section className="card space-y-5 p-4">
-        <Choice title="Reading mode" value={form.mode} options={MODES} onChange={(mode) => setForm({ ...form, mode })} />
+        <Choice title="How to read bills" value={form.mode} options={MODES} onChange={(mode) => setForm({ ...form, mode })} />
         <label className="flex min-h-[44px] items-start gap-3">
           <input type="checkbox" className="mt-1 h-5 w-5" checked={form.aiEnabled} onChange={(e) => setForm({ ...form, aiEnabled: e.target.checked })} />
           <span>
-            <span className="block text-sm font-semibold">Allow the AI reader</span>
+            <span className="block text-sm font-semibold">Allow the AI</span>
             <span className="help">
               Bills that fail the totals check are sent to Google Gemini Flash to read. Switch off to keep every bill on your own server; those bills then open for typing.
             </span>
           </span>
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Total tolerance ₹" help="Recomputed total may differ from the printed total by this much and still pass.">
+          <Field label="Allowed difference in total ₹" help="If the worked-out total differs from the printed total by up to this much, the bill still passes.">
             <NumberInput value={form.tolerance} onChange={(v) => setForm({ ...form, tolerance: v ?? 1 })} />
           </Field>
-          <Field label="Highlight fields below confidence" help="0.8 means fields read with less than 80% confidence are shown in amber.">
+          <Field label="Mark fields in orange when the app is less sure than" help="0.8 means: mark anything the app is less than 80% sure of.">
             <NumberInput decimals={2} value={form.confidenceThreshold} onChange={(v) => setForm({ ...form, confidenceThreshold: Math.min(1, Math.max(0, v ?? 0.8)) })} />
           </Field>
         </div>
@@ -161,7 +161,7 @@ export default function ExtractionSettingsPage() {
               <Stat label="Bills read" value={String(stats.bills)} />
               <Stat label="Checked by staff" value={String(stats.reviewed)} />
               <Stat label="Checked with no edits" value={pct(stats.reviewedWithoutEdits, stats.reviewed)} />
-              <Stat label="Needed the AI reader" value={pct(stats.finalPath.find((p) => p.path === 'AI')?.count ?? 0, finalTotal)} />
+              <Stat label="Needed the AI" value={pct(stats.finalPath.find((p) => p.path === 'AI')?.count ?? 0, finalTotal)} />
             </div>
             <div>
               <h3 className="mb-2 text-sm font-semibold">How bills were finally read</h3>
@@ -178,14 +178,14 @@ export default function ExtractionSettingsPage() {
               </ul>
             </div>
             <div className="overflow-x-auto">
-              <h3 className="mb-2 text-sm font-semibold">Each reading attempt</h3>
+              <h3 className="mb-2 text-sm font-semibold">Each try</h3>
               <table className="table-base">
                 <thead>
                   <tr>
                     <th>Path</th>
                     <th className="!text-right">Attempts</th>
-                    <th className="!text-right">Passed check</th>
-                    <th className="!text-right">Avg time</th>
+                    <th className="!text-right">Added up</th>
+                    <th className="!text-right">Average time</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -224,7 +224,7 @@ export default function ExtractionSettingsPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="help mt-2">Corrections are remembered per vendor and used as hints the next time that vendor’s bill is read.</p>
+                <p className="help mt-2">Corrections are remembered for each shop and used the next time that shop’s bill is read.</p>
               </div>
             )}
           </div>

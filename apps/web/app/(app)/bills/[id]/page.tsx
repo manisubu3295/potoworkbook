@@ -55,9 +55,9 @@ interface BillResponse {
 }
 
 const PATH_TEXT: Record<string, string> = {
-  RULES: 'Read from the PDF text',
+  RULES: 'Read from the PDF',
   OCR: 'Read from the scan',
-  AI: 'Read by the AI reader',
+  AI: 'Read automatically',
   MANUAL: 'Could not be read reliably — please type or check the values',
 };
 
@@ -248,7 +248,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
 
   async function readAgain() {
     try {
-      toast.info('Reading the bill again with the AI reader…');
+      toast.info('Reading the bill again…');
       await api(`/bills/${bill.id}/read-again`, { method: 'POST' });
       await clearDraft(bill.id);
       reload();
@@ -277,6 +277,13 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
     <div className="pb-40">
       <Stepper step={1} />
       <PageHeader
+        back={
+          bill.kind !== 'QUOTATION' && (
+            <Link href={`/purchases/${bill.id}`} className="mb-1 inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
+              ‹ All steps for this bill
+            </Link>
+          )
+        }
         title={data.header.vendorName || 'Check bill'}
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
@@ -304,30 +311,30 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
       <div className="mb-4 space-y-2">
         {bill.duplicateOf && (
           <Banner tone="attention" icon={Copy}>
-            This may be a bill already uploaded: <Link className="font-semibold underline" href={`/bills/${bill.duplicateOf.id}`}>bill {bill.duplicateOf.billNo}</Link> from {new Date(bill.duplicateOf.createdAt).toLocaleDateString('en-IN')}. Compare before saving.
+            This may be a bill already uploaded: <Link className="font-semibold underline" href={`/bills/${bill.duplicateOf.id}`}>bill {bill.duplicateOf.billNo}</Link> from {new Date(bill.duplicateOf.createdAt).toLocaleDateString('en-IN')}. Check it is not the same bill.
           </Banner>
         )}
         {bill.path === 'MANUAL' && (
           <Banner tone="attention" icon={AlertTriangle}>
-            {bill.file.status === 'FAILED' ? 'The file could not be read. Enter the bill details by hand.' : 'Some values could not be read reliably. They are filled in where possible — please check them against the bill.'}
+            {bill.file.status === 'FAILED' ? 'The file could not be read. Please type the bill in.' : 'Some values could not be read clearly. Please check them against the bill.'}
             {bill.gate?.problems?.length ? <span className="mt-1 block text-xs">{bill.gate.problems.slice(0, 3).join(' · ')}</span> : null}
             {editable && bill.aiAvailable && (
               <button className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-navy-800 underline" onClick={readAgain}>
-                <Sparkles className="h-4 w-4" /> Read it again with the AI reader
+                <Sparkles className="h-4 w-4" /> Try reading it again
               </button>
             )}
           </Banner>
         )}
         {showDiff && (
           <Banner tone="attention" icon={AlertTriangle}>
-            <span className="font-semibold">Printed total differs by {inr(Math.abs(diff))}.</span> Bill says {inr(printed)}, the lines add up to {inr(t.grandTotal)}.
+            <span className="font-semibold">The total does not match by {inr(Math.abs(diff))}.</span> The bill says {inr(printed)}, the items add up to {inr(t.grandTotal)}.
             {editable && (
               <span className="mt-2 flex flex-wrap gap-2">
                 <button className="btn-secondary min-h-[36px] px-3 text-sm" onClick={() => setData((d) => ({ ...d, totalChoice: 'PRINTED', overrides: { ...d.overrides, grandTotal: { value: printed!, reason: 'Printed total on the bill' } } }))}>
-                  Use printed {inr(printed)}
+                  Use {inr(printed)} (on the bill)
                 </button>
                 <button className="btn-secondary min-h-[36px] px-3 text-sm" onClick={() => setData((d) => ({ ...d, totalChoice: 'COMPUTED' }))}>
-                  Use recomputed {inr(t.grandTotal)}
+                  Use {inr(t.grandTotal)} (items added up)
                 </button>
               </span>
             )}
@@ -338,7 +345,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
             <p className="flex-1 text-sm">
               {attentionCount > 0 ? (
                 <>
-                  <span className="font-semibold text-attention">{attentionCount} field{attentionCount > 1 ? 's' : ''}</span> need{attentionCount > 1 ? '' : 's'} a look (amber). Everything else was read clearly.
+                  <span className="font-semibold text-attention">{attentionCount} field{attentionCount > 1 ? 's' : ''}</span> need{attentionCount > 1 ? '' : 's'} a look (marked orange). The rest was read clearly.
                 </>
               ) : (
                 'All fields were read clearly.'
@@ -346,7 +353,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
             </p>
             {cleanKeys.length > 0 && (
               <Button variant="secondary" className="min-h-[40px]" onClick={() => confirm(cleanKeys)}>
-                <Check className="h-4 w-4" /> Accept all clean fields
+                <Check className="h-4 w-4" /> Accept the rest
               </Button>
             )}
           </div>
@@ -383,7 +390,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
                 const v = (data.header as any)[f.key] ?? '';
                 const info = fieldInfo(k, v);
                 const required = ['vendorName', 'billNo', 'billDate'].includes(f.key);
-                const gstErr = f.key === 'vendorGstin' && v && gstin && !gstin.valid ? (gstin.formatOk ? 'Check digit does not match: one character is probably misread.' : 'A GSTIN has 15 characters, e.g. 33ABCDE1234F1Z5.') : null;
+                const gstErr = f.key === 'vendorGstin' && v && gstin && !gstin.valid ? (gstin.formatOk ? 'This GST number looks wrong: one letter or number is probably misread.' : 'A GST number has 15 characters, e.g. 33ABCDE1234F1Z5.') : null;
                 return (
                   <FieldShell
                     key={f.key}
@@ -464,7 +471,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
                 </Button>
               )}
             </div>
-            <p className="help -mt-1 mb-2">Transport, loading, labour or similar charges printed below the items. Taxable charges get the bill’s main GST rate.</p>
+            <p className="help -mt-1 mb-2">Transport, loading, labour and similar charges printed below the items.</p>
             {data.charges.map((c, i) => (
               <div key={i} className="mb-2 grid grid-cols-[1fr_120px_auto_auto] items-center gap-2">
                 <input aria-label="Charge name" className="input" value={c.label} readOnly={!editable} onChange={(e) => setData((d) => ({ ...d, charges: d.charges.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) }))} />
@@ -492,7 +499,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
               <h2 id="tax" className="h-section">
                 GST and totals
               </h2>
-              <div role="radiogroup" aria-label="Supply type" className="flex rounded-lg bg-navy-50/70 p-1 text-sm">
+              <div role="radiogroup" aria-label="Shop in the same state or another state" className="flex rounded-lg bg-navy-50/70 p-1 text-sm">
                 {(['INTRA', 'INTER'] as const).map((s) => (
                   <button
                     key={s}
@@ -502,7 +509,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
                     onClick={() => setData((d) => ({ ...d, supplyType: s }))}
                     className={clsx('min-h-[36px] rounded-md px-3', t.supplyType === s ? 'bg-white font-semibold text-navy-800 shadow-card' : 'text-ink-muted')}
                   >
-                    {s === 'INTRA' ? 'CGST + SGST' : 'IGST'}
+                    {s === 'INTRA' ? 'Same state (CGST + SGST)' : 'Other state (IGST)'}
                   </button>
                 ))}
               </div>
@@ -512,7 +519,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
                 <thead>
                   <tr>
                     <th>GST %</th>
-                    <th className="!text-right">Taxable</th>
+                    <th className="!text-right">Before GST</th>
                     {t.supplyType === 'INTRA' ? (
                       <>
                         <th className="!text-right">CGST</th>
@@ -536,9 +543,9 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
                               disabled={!editable}
                               className="inline-flex items-center gap-1 rounded px-1 hover:bg-navy-50 disabled:hover:bg-transparent"
                               onClick={() => setOverride({ key: k, label: `${f.toUpperCase()} at ${r.rate}%`, computed: (r as any)[f] })}
-                              title={locked ? `Overridden: ${data.overrides?.[k]?.reason}` : 'Tap to override'}
+                              title={locked ? `Typed by hand: ${data.overrides?.[k]?.reason}` : 'Tap to change'}
                             >
-                              {locked && <Lock className="h-3 w-3 text-navy-700" aria-label="Overridden" />}
+                              {locked && <Lock className="h-3 w-3 text-navy-700" aria-label="Typed by hand" />}
                               {inr((r as any)[f])}
                             </button>
                           </td>
@@ -568,7 +575,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
                 onClick={editable ? () => setOverride({ key: 'grandTotal', label: 'Grand total', computed: t.grandTotal }) : undefined}
               />
             </dl>
-            <Field label="Amount in words" className="mt-3" help="Generated from the total. You can edit it.">
+            <Field label="Amount in words" className="mt-3" help="Filled in from the total. You can change it.">
               <textarea className="input min-h-[64px]" value={data.amountInWords ?? t.amountInWords} readOnly={!editable} onChange={(e) => setData((d) => ({ ...d, amountInWords: e.target.value }), { snapshot: false })} />
             </Field>
             {data.amountInWords && editable && (
@@ -585,7 +592,7 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
         <div className="mx-auto flex max-w-6xl items-center gap-x-5 gap-y-2 px-4 py-2.5 sm:py-3">
           <div className="hidden gap-4 text-sm text-ink-muted sm:flex">
             <span>
-              Taxable <b className="tabular-nums text-ink">{inr(t.taxable)}</b>
+              Before GST <b className="tabular-nums text-ink">{inr(t.taxable)}</b>
             </span>
             <span>
               GST <b className="tabular-nums text-ink">{inr(t.totalTax)}</b>
@@ -626,12 +633,12 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
       <Modal
         open={!!dupConfirm}
         onClose={() => setDupConfirm(null)}
-        title="This bill is already in the app"
+        title="Already uploaded"
         footer={
           <>
             {dupConfirm?.id ? (
               <Link href={`/bills/${dupConfirm.id}`} className="btn-primary min-h-[44px]" onClick={() => setDupConfirm(null)}>
-                Open the earlier bill
+                Open that bill
               </Link>
             ) : (
               <Button variant="secondary" onClick={() => setDupConfirm(null)}>
@@ -639,16 +646,12 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
               </Button>
             )}
             <Button variant="secondary" loading={reviewing} onClick={() => markReviewed(true)}>
-              Save this one too
+              Keep both
             </Button>
           </>
         }
       >
         <p className="text-sm text-ink-soft">{dupConfirm?.message}</p>
-        <p className="mt-2 text-sm text-ink-muted">
-          Your changes here are saved either way. To avoid two copies of one purchase, open the earlier bill and carry on there. Choose “Save this one too” only if this is really a separate bill
-          with the same store, number, date and total.
-        </p>
       </Modal>
     </div>
   );
@@ -672,8 +675,8 @@ function Row({ label, value, strong, locked, hint, onClick }: { label: string; v
       </dt>
       <dd>
         {onClick ? (
-          <button className="inline-flex items-center gap-1 rounded px-1 tabular-nums hover:bg-navy-50" onClick={onClick} title="Tap to override">
-            {locked && <Lock className="h-3.5 w-3.5 text-navy-700" aria-label="Overridden" />}
+          <button className="inline-flex items-center gap-1 rounded px-1 tabular-nums hover:bg-navy-50" onClick={onClick} title="Tap to change">
+            {locked && <Lock className="h-3.5 w-3.5 text-navy-700" aria-label="Typed by hand" />}
             {value}
           </button>
         ) : (
@@ -772,7 +775,7 @@ function LineCard({
           {qtyRate && <span className="block text-xs font-medium text-attention">Printed amount {inr(line.amount)} ≠ qty × rate</span>}
         </span>
         <span className="flex shrink-0 items-center gap-1 text-sm font-semibold tabular-nums">
-          {line.amountOverride && <Lock className="h-3.5 w-3.5 text-navy-700" aria-label="Amount overridden" />}
+          {line.amountOverride && <Lock className="h-3.5 w-3.5 text-navy-700" aria-label="Amount typed by hand" />}
           {inr(amount)}
         </span>
       </button>
@@ -791,7 +794,7 @@ function LineCard({
             <LineField label="Rate ₹" i={info('rate', line.rate)} onConfirm={() => onConfirm('rate')}>
               <NumberInput value={line.rate} disabled={!editable} attention={info('rate', line.rate).attention} onFocus={() => onFocusField('rate')} onChange={(v) => onChange({ rate: v })} />
             </LineField>
-            <LineField label="Disc %" i={info('discountPct', line.discountPct)} onConfirm={() => onConfirm('discountPct')}>
+            <LineField label="Discount %" i={info('discountPct', line.discountPct)} onConfirm={() => onConfirm('discountPct')}>
               <NumberInput value={line.discountPct} disabled={!editable} onChange={(v) => onChange({ discountPct: v })} />
             </LineField>
             <LineField label="GST %" i={info('gstRate', line.gstRate)} onConfirm={() => onConfirm('gstRate')}>
@@ -815,7 +818,7 @@ function LineCard({
           {editable && (
             <div className="flex flex-wrap gap-1 pt-1">
               <Button variant="ghost" className="min-h-[40px] text-sm" onClick={onOverride}>
-                <Lock className="h-4 w-4" /> {line.amountOverride ? 'Change override' : 'Override amount'}
+                <Lock className="h-4 w-4" /> {line.amountOverride ? 'Change the amount' : 'Type the amount'}
               </Button>
               <Button variant="ghost" className="min-h-[40px] text-sm" onClick={onDuplicate}>
                 <Copy className="h-4 w-4" /> Duplicate
@@ -884,19 +887,19 @@ function OverrideModal({
     <Modal
       open
       onClose={onClose}
-      title={`Override ${target.label.toLowerCase()}`}
+      title={`Change ${target.label.toLowerCase()} by hand`}
       footer={
         <>
           {current && (
             <Button variant="ghost" onClick={() => onSave(null)}>
-              Remove override
+              Use the worked-out figure
             </Button>
           )}
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button disabled={value == null || reason.trim().length < 3} onClick={() => onSave({ value: value!, reason: reason.trim(), by: user, at: new Date().toISOString() })}>
-            Save override
+            Save
           </Button>
         </>
       }
@@ -905,7 +908,7 @@ function OverrideModal({
       <Field label="Value ₹">
         <NumberInput value={value} onChange={setValue} autoFocus />
       </Field>
-      <Field label="Reason" help="Required, e.g. “as printed on the bill”." className="mt-3">
+      <Field label="Reason" help="Why? e.g. “as printed on the bill”." className="mt-3">
         <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
     </Modal>
@@ -936,7 +939,7 @@ function Done({ bill, data, total, suggestVendor, onEdit }: { bill: BillResponse
                   const v = await api<{ id: string }>('/vendors', { method: 'POST', json: { name: suggestVendor.name, gstin: suggestVendor.gstin || undefined, address: suggestVendor.address || undefined, phone: suggestVendor.phone || undefined } });
                   await api(`/bills/${bill.id}/vendor`, { method: 'POST', json: { vendorId: v.id } });
                   setVendorAdded(true);
-                  toast.ok('Vendor added');
+                  toast.ok('Shop added');
                 } catch (e) {
                   toast.error(e);
                 }
@@ -949,7 +952,7 @@ function Done({ bill, data, total, suggestVendor, onEdit }: { bill: BillResponse
         <div className="mt-6 flex flex-col gap-2">
           {bill.kind === 'BILL' ? (
             <Link href={`/purchases/${bill.id}`} className="btn-primary text-base">
-              {bill.orderId ? 'Open the purchase' : 'Next: estimate'}
+              {bill.orderId ? 'Open the purchase' : 'Next: quotation'}
             </Link>
           ) : bill.forBillId ? (
             <Link href={`/purchases/${bill.forBillId}`} className="btn-primary text-base">

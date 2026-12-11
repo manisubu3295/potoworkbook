@@ -50,7 +50,7 @@ function Search() {
         <label className="relative flex-1">
           <span className="sr-only">Search</span>
           <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-faint" />
-          <input className="input pl-10 text-base" autoFocus placeholder="PO number, store, bill no., GSTIN, site or item" value={text} onChange={(e) => setText(e.target.value)} />
+          <input className="input pl-10 text-base" autoFocus placeholder="Order number, shop, bill no., site or item" value={text} onChange={(e) => setText(e.target.value)} />
         </label>
         <button aria-expanded={more} aria-label="More filters" onClick={() => setMore(!more)} className="btn-secondary min-h-[44px] px-3">
           <SlidersHorizontal className="h-4 w-4" />
@@ -74,7 +74,7 @@ function Search() {
       )}
 
       {!qs ? (
-        <p className="help mt-6">Type at least part of a PO number (for example 26-27/0012), a store name, a bill number, a GSTIN, a site or an item such as “cement”. Use the filter button for amount and date ranges.</p>
+        <p className="help mt-6">Type part of an order number, a shop, a bill number, a site or an item such as “cement”.</p>
       ) : !data && isLoading ? (
         <Skeleton className="mt-4 h-64" />
       ) : data && total === 0 ? (
@@ -115,7 +115,7 @@ function Search() {
                 <Row
                   key={b.id}
                   href={`/bills/${b.id}`}
-                  title={`${b.kind === 'QUOTATION' ? 'Quotation' : 'Bill'} ${b.billNo ?? ''} · ${b.vendorName ?? 'Store not read'}`}
+                  title={`${b.kind === 'QUOTATION' ? 'Quotation' : 'Bill'} ${b.billNo ?? ''} · ${b.vendorName ?? 'Shop not read yet'}`}
                   sub={[b.site, b.billDate ? displayDate(b.billDate) : null].filter(Boolean).join(' · ')}
                   right={
                     <>
@@ -141,7 +141,7 @@ function Search() {
               ))}
             </Group>
           )}
-          {total >= 25 && <p className="help">Showing the most recent matches in each group. Add words or a date range to narrow it down.</p>}
+          {total >= 25 && <p className="help">Showing the latest matches. Type more words to narrow it down.</p>}
         </div>
       ) : null}
     </div>

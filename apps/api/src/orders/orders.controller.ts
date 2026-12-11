@@ -72,8 +72,8 @@ export class OrdersController {
       })),
       ...estimates.map((e) => ({
         kind: 'ESTIMATE' as const,
-        label: `Estimate ${e.number ?? ''} · ${ratesLabel(e.content as any)} · ${displayDate(estimateDateOf(e))}`,
-        text: `With reference to estimate ${e.number ?? ''}`.trim(),
+        label: `Quotation ${e.number ?? ''} · ${ratesLabel(e.content as any)} · ${displayDate(estimateDateOf(e))}`,
+        text: `With reference to quotation ${e.number ?? ''}`.trim(),
         date: estimateDateOf(e),
       })),
     ];
@@ -172,6 +172,15 @@ export class OrdersController {
     ]);
     const templates = await this.prisma.headerTemplate.findMany({ where: { entityId: o.entityId, active: true }, select: { id: true, name: true, isDefault: true } });
     const referenceOptions = await this.referenceOptions(o.id, o.billId, o.vendorId);
+    // numbers go in PO-date order: older orders of the same site and type that still have no number
+    const olderWaiting = !o.number
+      ? await this.prisma.order.findMany({
+          where: { siteId: o.siteId, type: o.type, number: null, status: { in: ['DRAFT', 'PENDING_APPROVAL'] }, id: { not: o.id }, docDate: { lt: o.docDate } },
+          orderBy: { docDate: 'asc' },
+          take: 5,
+          select: { id: true, seqId: true, docDate: true, status: true },
+        })
+      : [];
     const [estimateRows, workbookRows] = await Promise.all([
       this.prisma.estimate.findMany({ where: { orderId: id }, orderBy: { createdAt: 'asc' }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true, content: true } }),
       this.prisma.workbookEntry.count({ where: { orderId: id } }),
@@ -195,6 +204,7 @@ export class OrdersController {
       template: tv,
       estimates: estimateRows.map(({ content, ...x }) => ({ ...x, rates: ratesLabel(content as any) })),
       referenceOptions,
+      olderWaiting: olderWaiting.map((x) => ({ id: x.id, draftRef: draftRef(x.seqId), docDate: x.docDate, status: x.status })),
       workbookRows,
       createdByName: createdBy?.name,
       approvedByName: approvedBy?.name,
@@ -221,7 +231,7 @@ export class OrdersController {
     }
     const gate = await this.gateFor(bill.id, bill.noQuotationReason);
     if (!gate.ok)
-      throw fail.conflict('Make the internal estimate first.', 'Tap "Make internal estimate" on this purchase, or attach a store quotation, or write why there is none.');
+      throw fail.conflict('Make the quotation first.', 'Tap "Make quotation" on this purchase, or attach a store quotation, or write why there is none.');
     const type: DocType = body.type === 'WO' || (!body.type && bill.orderType === 'WO') ? 'WO' : 'PO';
     const [site, entity] = await Promise.all([
       this.prisma.site.findUniqueOrThrow({ where: { id: bill.siteId } }),
@@ -247,6 +257,7 @@ export class OrdersController {
       referenceText: ref?.text ?? null,
       referenceDate: ref?.date ?? null,
       indentNo: null,
+      indentDate: bill.billDate ? toLocalIso(new Date(new Date(bill.billDate).getTime() - 7 * 24 * 60 * 60 * 1000)) : null,
       siteName: site.name,
       ...siteAddresses(site, entity),
       subject: null,
@@ -274,7 +285,7 @@ export class OrdersController {
           vendorId: bill.vendorId,
           billId: bill.id,
           templateVersionId: tpl.versionId,
-          docDate: now,
+          docDate: bill.billDate ? new Date(new Date(bill.billDate).getTime() - 24 * 60 * 60 * 1000) : now,
           billDate: bill.billDate,
           content: content as any,
           taxable: dec(t.taxable),
@@ -392,7 +403,7 @@ export class OrdersController {
       const quoteFiles = await this.prisma.bill.count({ where: { file: { orderId: o.id }, kind: 'QUOTATION', status: 'REVIEWED' } });
       const internalEstimates = await this.prisma.estimate.count({ where: { orderId: o.id } });
       if (!quotationGateOk({ vendorQuotations: quoteFiles, entityQuotations: linked, internalEstimates, noQuotationReason: o.noQuotationReason }))
-        throw fail.bad('Make the internal estimate first.', 'Use "Make" under Purchase file, attach a quotation, or note why there is none.');
+        throw fail.bad('Make the quotation first.', 'Use "Make" under Purchase file, attach a quotation, or note why there is none.');
     }
     await this.prisma.order.update({ where: { id }, data: { status: 'PENDING_APPROVAL', submittedAt: new Date() } });
     await this.audit.log(u, 'SUBMIT', 'Order', id, { status: o.status }, { status: 'PENDING_APPROVAL' });
@@ -412,7 +423,7 @@ export class OrdersController {
       const locked = await tx.$queryRaw<{ status: OrderStatus }[]>`SELECT "status" FROM "Order" WHERE "id" = ${id} FOR UPDATE`;
       if (locked[0]?.status !== 'PENDING_APPROVAL') throw fail.conflict('Someone else has already acted on this order.', 'Refresh to see its current state.');
       const now = new Date();
-      const alloc = await this.numbering.allocate(tx, { entityId: o0.entityId, districtId: o0.districtId, docType: o0.type, date: o0.docDate, userId: u.id, orderId: id });
+      const alloc = await this.numbering.allocate(tx, { entityId: o0.entityId, districtId: o0.districtId, siteId: o0.siteId, docType: o0.type, date: o0.docDate, userId: u.id, orderId: id });
       const o = await tx.order.update({ where: { id }, data: { status: 'APPROVED', number: alloc.number, numberSeq: alloc.seq, approvedById: u.id, approvedAt: now } });
       const bill = o.billId ? await tx.bill.findUnique({ where: { id: o.billId }, select: { billNo: true } }) : null;
       const rows = workbookRows(o, o.content as unknown as OrderContent, o.billDate ?? o.docDate, bill?.billNo);

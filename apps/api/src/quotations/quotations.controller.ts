@@ -12,6 +12,7 @@ import {
   quotationGateOk,
   toLocalIso,
   uniformMarkup,
+  round2,
 } from '@pow/core';
 import type { Response } from 'express';
 import { ratesLabel } from '../purchase-file/estimate.controller';
@@ -113,6 +114,87 @@ export class QuotationsController {
     return { ok: true };
   }
 
+  /** Generate the three comparison quotations from the checked bill. */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Post('purchases/:billId/generate-quotations')
+  async generateQuotations(@CurrentUser() u: AuthUser, @Param('billId') billId: string) {
+    const b = await this.purchaseBill(u, billId);
+    if (!['REVIEWED', 'PO_CREATED'].includes(b.status)) throw fail.bad('Check and save the bill first.');
+    if (!b.billDate) throw fail.bad('The bill date is required.');
+    if (await this.prisma.bill.count({ where: { forBillId: billId, kind: 'QUOTATION' } })) throw fail.conflict('Quotations already exist for this purchase.', 'Open the purchase and use the existing quotation records.');
+
+    const source = (b.data as any) ?? {};
+    const h = source.header ?? {};
+    const originalTotal = Number(b.grandTotal ?? 0);
+    const billDate = new Date(b.billDate);
+    const addDays = (days: number) => new Date(billDate.getTime() + days * 24 * 60 * 60 * 1000);
+
+    const makeData = (multiplier: number, duplicate: boolean) => {
+      const data = JSON.parse(JSON.stringify(source));
+      data.lines = (data.lines ?? []).map((line: any) => ({
+        ...line,
+        rate: line.rate != null ? round2(Number(line.rate) * multiplier) : line.rate,
+        amount: line.amount != null ? round2(Number(line.amount) * multiplier) : line.amount,
+        gstRate: duplicate ? null : line.gstRate,
+      }));
+      data.charges = (data.charges ?? []).map((charge: any) => ({
+        ...charge,
+        amount: round2(Number(charge.amount ?? 0) * multiplier),
+        gst: duplicate ? null : charge.gst,
+      }));
+      data.header = {
+        ...h,
+        vendorPhone: duplicate ? null : h.vendorPhone,
+      };
+      data.printed = { ...(data.printed ?? {}), grandTotal: round2(originalTotal * multiplier) };
+      return data;
+    };
+
+    const variants = [
+      { name: h.vendorName ?? b.vendorName ?? 'Vendor', gstin: h.vendorGstin ?? b.vendorGstin, address: h.vendorAddress ?? null, phone: h.vendorPhone ?? null, billNo: h.billNo ?? b.billNo, multiplier: 1, date: addDays(-7), duplicate: false },
+      { name: 'Duplicate Vendor A', gstin: '33DUPAA0000A1Z5', address: 'Avenue Road, Duplicate Vendor A', phone: null, billNo: `DUP-A-${h.billNo ?? b.billNo ?? '01'}`, multiplier: 1.01, date: addDays(-5), duplicate: true },
+      { name: 'Duplicate Vendor B', gstin: '33DUPBB0000B1Z5', address: 'Market Road, Duplicate Vendor B', phone: null, billNo: `DUP-B-${h.billNo ?? b.billNo ?? '01'}`, multiplier: 1.02, date: addDays(-5), duplicate: true },
+    ];
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const rows = [];
+      for (const variant of variants) {
+        const data = makeData(variant.multiplier, variant.duplicate);
+        data.header = { ...data.header, vendorName: variant.name, vendorGstin: variant.gstin, vendorAddress: variant.address, vendorPhone: variant.phone, billNo: variant.billNo, billDate: toLocalIso(variant.date) };
+        const row = await tx.bill.create({
+          data: {
+            fileId: b.fileId,
+            kind: 'QUOTATION',
+            pages: b.pages,
+            status: 'REVIEWED',
+            path: b.path,
+            extraction: data,
+            data,
+            gate: b.gate ?? undefined,
+            entityId: b.entityId,
+            districtId: b.districtId,
+            siteId: b.siteId,
+            vendorId: null,
+            vendorName: variant.name,
+            vendorGstin: variant.gstin,
+            billNo: variant.billNo,
+            billDate: variant.date,
+            grandTotal: dec(round2(originalTotal * variant.multiplier)),
+            forBillId: billId,
+            reviewedById: u.id,
+            reviewedAt: new Date(),
+            createdById: u.id,
+          },
+        });
+        rows.push({ id: row.id, name: variant.name, date: toLocalIso(variant.date), grandTotal: Number(row.grandTotal) });
+      }
+      await this.audit.log(u, 'CREATE', 'Quotation', billId, null, { generated: rows.map((r) => r.name) }, tx);
+      return rows;
+    });
+
+    return { ok: true, quotations: created };
+  }
+
   /** Make the quotation of one of the client's own entities from the bill's items. One per purchase. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post('purchases/:billId/entity-quotation')
@@ -141,6 +223,14 @@ export class QuotationsController {
     const tpl = await this.docs.templateFor(issuer.id);
     const content: EntityQuotationContent = {
       title: 'QUOTATION',
+      header: {
+        orgName: 'Amrita Vidyalayam',
+        trustLine: 'Managed by Mata Amritanandamayi Math',
+        address: 'Tamil Nadu',
+        phones: null,
+        email: null,
+        gstin: issuer.gstin,
+      },
       to: { name: site.billingName || to.name, address: site.billingAddress || to.address, gstin: site.billingGstin || to.gstin },
       subject: `Supply for ${site.name}`,
       referenceText: null,
@@ -170,6 +260,7 @@ export class QuotationsController {
         taxable: dec(t.taxable),
         totalTax: dec(t.totalTax),
         grandTotal: dec(t.grandTotal),
+        docDate: b.billDate ? new Date(new Date(b.billDate).getTime() - 5 * 24 * 60 * 60 * 1000) : undefined,
         createdById: u.id,
       },
     });

@@ -45,13 +45,15 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   await page.getByRole('dialog').getByRole('button', { name: 'Add site' }).click();
   await page.getByRole('link', { name: new RegExp(siteName) }).click();
   await expect(page.getByText(`Set up ${siteName}`)).toBeVisible();
+  // a site code no other site uses (letters only, 3 long)
+  await page.getByLabel('Site code').fill(Array.from({ length: 3 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join(''));
   await page.getByLabel('Billing name').fill('Amrita Vidyalayam, Arani');
   await page.getByLabel('Billing address').fill('Amrita Vidyalayam\nArani Road, Arani\nTiruvannamalai 632301');
   await page.getByLabel('Site address').fill('New block, Amrita Vidyalayam campus, Arani 632301');
   await page.getByRole('button', { name: 'Save and open the site' }).click();
 
-  // 3. upload the bill under Purchase Orders; it is read in the background
-  await page.getByRole('link', { name: /Upload bill for a Purchase Order/ }).click();
+  // 3. upload the bill; it is read in the background (PO or WO is chosen on the bill)
+  await page.getByRole('link', { name: /Upload bill/ }).click();
   await page.setInputFiles('input[type=file]:not([capture])', BILL);
   await page.getByRole('button', { name: /Upload and read/ }).click();
   // the same synthetic bill is uploaded on every run: the app spots it and asks first
@@ -61,20 +63,22 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   await expect(page.getByText(/Grand total/).first()).toBeVisible();
 
   // 4. check and save (the same synthetic bill is uploaded on every run: confirm it is a different bill)
-  const acceptPrinted = page.getByRole('button', { name: /Use printed|Accept printed/ });
+  const acceptPrinted = page.getByRole('button', { name: /\(on the bill\)/ });
   if (await acceptPrinted.isVisible({ timeout: 1000 }).catch(() => false)) await acceptPrinted.click();
   await page.getByRole('button', { name: /save bill/i }).click();
-  await page.waitForSelector('text=/Bill checked|This bill is already in the app/');
-  const different = page.getByRole('dialog').getByRole('button', { name: /Save this one too/i });
+  await page.waitForSelector('text=/Bill checked|Already uploaded/');
+  const different = page.getByRole('dialog').getByRole('button', { name: /Keep both/i });
   if (await different.isVisible().catch(() => false)) await different.click();
-  await page.getByRole('link', { name: 'Next: estimate' }).click();
+  await page.getByRole('link', { name: 'Next: quotation' }).click();
 
   // 5. internal estimate from the bill's items, then the PO
-  await expect(page.getByRole('heading', { name: 'Internal estimate' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Quotation' })).toBeVisible();
+  await page.getByRole('radio', { name: /Purchase Order/ }).click();
+  await expect(page.getByRole('radio', { name: /Purchase Order/ })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByRole('button', { name: 'Create purchase order' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Make internal estimate' }).click();
+  await page.getByRole('button', { name: 'Make quotation' }).click();
   await page.waitForURL(/\/estimates\/[^/]+$/);
-  await expect(page.getByText(/AVTM\/EST\/\d\d-\d\d\/\d{4}/).first()).toBeVisible();
+  await expect(page.getByText(/AVTM\/EST\/[\d-]+\/[\d-]+/).first()).toBeVisible();
   await page.getByRole('link', { name: 'Done' }).click();
   await expect(page.getByText('Ready for the purchase order')).toBeVisible();
   await page.getByRole('button', { name: 'Create purchase order' }).click();
@@ -89,8 +93,8 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   // 7. send for approval, approve: the district number is given now
   await page.getByRole('button', { name: 'Send for approval' }).click();
   await page.getByRole('button', { name: 'Approve' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Approve and number' }).click();
-  const heading = page.locator('h1').filter({ hasText: /AVTM\/\d\d-\d\d\/\d{4}/ });
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
+  const heading = page.locator('h1').filter({ hasText: /AV\/[A-Z]{2,3}\/\d+/ });
   await expect(heading).toBeVisible();
   const number = (await heading.innerText()).trim();
   info.annotations.push({ type: 'order', description: number });

@@ -9,6 +9,7 @@ import { displayDate } from '@pow/core';
 import { api, fetcher } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
+import { PurchaseSteps } from '@/components/PurchaseSteps';
 import { EstimateList, EstimateRow } from '@/components/EstimateList';
 import { Button, EmptyState, Field, Modal, Money, NumberInput, SearchSelect, Skeleton, StatusBadge, Stepper } from '@/components/ui';
 
@@ -29,7 +30,7 @@ interface State {
 
 const fmt = (d: string | null) => displayDate(d) || '—';
 
-/** S6 step: the internal estimate for one purchase (and any real store quotations), then the PO or WO. */
+/** S6 step: the quotation for one purchase (and any real store quotations), then the PO or WO. */
 export default function PurchasePage() {
   const { billId } = useParams<{ billId: string }>();
   const router = useRouter();
@@ -43,6 +44,7 @@ export default function PurchasePage() {
   const [request, setRequest] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [generatingQuotes, setGeneratingQuotes] = useState(false);
   useEffect(() => {
     if (data && reason === null) setReason(data.noQuotationReason ?? '');
   }, [data, reason]);
@@ -64,7 +66,20 @@ export default function PurchasePage() {
     }
   };
 
+  const chooseType = async (t: 'PO' | 'WO') => {
+    try {
+      await api(`/purchases/${billId}/order-type`, { method: 'PUT', json: { type: t } });
+      await mutate();
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+
   const createOrder = async () => {
+    if (!b.orderType) {
+      toast.error(new Error('Choose Purchase Order or Work Order at the top first.'));
+      return;
+    }
     setCreating(true);
     try {
       const o = await api<{ id: string }>('/orders/from-bill', { method: 'POST', json: { billId, type } });
@@ -82,26 +97,42 @@ export default function PurchasePage() {
     <div className="mx-auto max-w-3xl pb-36">
       <Stepper step={data.order ? 3 : 2} />
       {data.site && (
-        <Link href={`/sites/${data.site.id}?type=${type}`} className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
+        <Link href={`/sites/${data.site.id}`} className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
           <ChevronLeft className="h-4 w-4" /> {data.site.name}
         </Link>
       )}
-      <h1 className="h-page mt-1">Internal estimate</h1>
+      <h1 className="h-page mt-1">Quotation</h1>
 
-      <Link href={`/bills/${b.id}`} className="card mt-3 flex items-center gap-3 p-4 hover:bg-navy-50/40">
-        <FileText className="h-5 w-5 shrink-0 text-ink-muted" />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{b.vendorName ?? 'Bill'}</span>
-          <span className="block text-sm text-ink-muted">
-            {b.billNo ? `Bill ${b.billNo} · ` : ''}
-            {fmt(b.billDate)}
-          </span>
-        </span>
-        <span className="text-right">
-          <Money value={b.grandTotal} className="block font-semibold" />
-          <span className="text-xs text-navy-700">See items</span>
-        </span>
-      </Link>
+      <section className={`card mt-3 p-4 ${b.orderType ? '' : 'border-attention-ring bg-attention-bg'}`} aria-labelledby="type-h">
+        <h2 id="type-h" className="h-section">
+          {b.orderType ? 'This bill is for a' : 'Is this a Purchase Order or a Work Order?'}
+        </h2>
+        <div role="radiogroup" aria-labelledby="type-h" className="mt-2 grid grid-cols-2 gap-2">
+          {(
+            [
+              ['PO', 'Purchase Order', 'Materials bought'],
+              ['WO', 'Work Order', 'Machines, labour, work'],
+            ] as const
+          ).map(([k, label, help]) => (
+            <button
+              key={k}
+              role="radio"
+              aria-checked={b.orderType === k}
+              disabled={!!data.order || !can('upload')}
+              onClick={() => chooseType(k)}
+              className={`flex min-h-[56px] flex-col items-center justify-center rounded-lg border px-2 transition disabled:cursor-not-allowed ${
+                b.orderType === k ? 'border-navy-700 bg-navy-800 text-white' : 'border-line bg-white text-ink hover:border-navy-300'
+              } ${data.order && b.orderType !== k ? 'opacity-40' : ''}`}
+            >
+              <span className="font-semibold">{label}</span>
+              <span className={`text-xs ${b.orderType === k ? 'text-navy-100' : 'text-ink-muted'}`}>{help}</span>
+            </button>
+          ))}
+        </div>
+        {data.order && <p className="help mt-2">The order is made. To change the type, cancel the order first.</p>}
+      </section>
+
+<PurchaseSteps billId={billId} />
 
       {notChecked && (
         <p className="mt-4 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">
@@ -109,12 +140,12 @@ export default function PurchasePage() {
         </p>
       )}
 
-      {/* 1. The internal estimate: the usual next step */}
+      {/* 1. The quotation: the usual next step */}
       <section className="card mt-4 p-4" aria-labelledby="est-h">
         <h2 id="est-h" className="h-section">
-          Estimate
+          Quotation
         </h2>
-        <p className="mt-1 text-sm text-ink-muted">Made from the items on this bill, on your own letterhead. You can make more than one, each at its own rate.</p>
+        <p className="mt-1 text-sm text-ink-muted">Made from the items on this bill. You can make more than one, each at its own rate.</p>
         <EstimateList estimates={data.estimates} createUrl={`/purchases/${billId}/estimate`} canCreate={editable && can('createDraft')} disabled={notChecked} onCreated={() => mutate()} />
       </section>
 
@@ -122,7 +153,7 @@ export default function PurchasePage() {
         <section className="card mt-4 flex flex-wrap items-center gap-3 p-4" aria-label="Reports">
           <span className="min-w-0 flex-1">
             <span className="h-section block">Reports</span>
-            <span className="text-sm text-ink-muted">Estimate, bill, {orderWord} and workbook in one file.</span>
+            <span className="text-sm text-ink-muted">Quotation, bill, {orderWord} and workbook in one file.</span>
           </span>
           <a href={`/api/purchases/${billId}/reports.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
             <FileDown className="h-4 w-4" /> PDF
@@ -146,6 +177,27 @@ export default function PurchasePage() {
               <Link href={`/scan?siteId=${b.siteId}&forBillId=${b.id}`} className="btn-secondary min-h-[44px]">
                 <Upload className="h-4 w-4" /> Upload a quotation
               </Link>
+              {!quoteCount && (
+                <Button
+                  variant="ghost"
+                  className="min-h-[44px]"
+                  loading={generatingQuotes}
+                  onClick={async () => {
+                    setGeneratingQuotes(true);
+                    try {
+                      await api(`/purchases/${billId}/generate-quotations`, { method: 'POST' });
+                      await mutate();
+                      toast.ok('Three quotations generated');
+                    } catch (e) {
+                      toast.error(e);
+                    } finally {
+                      setGeneratingQuotes(false);
+                    }
+                  }}
+                >
+                  <Plus className="h-4 w-4" /> Generate three quotations
+                </Button>
+              )}
               <Button variant="ghost" className="min-h-[44px]" onClick={() => setRequest(true)}>
                 <Send className="h-4 w-4" /> Ask a store
               </Button>
@@ -254,7 +306,7 @@ export default function PurchasePage() {
                 <CheckCircle2 className="h-4 w-4" /> Ready for the {orderWord}
               </span>
             ) : (
-              <span className="text-ink-muted">Make the estimate first.</span>
+              <span className="text-ink-muted">Make the quotation first.</span>
             )}
           </p>
           {data.order ? (
