@@ -315,7 +315,7 @@ export class QuotationsController {
     await tx.$executeRaw`
       INSERT INTO "EntitySequence" ("id", "entityId", "docType", "periodKey", "nextValue", "highestIssued", "updatedAt")
       VALUES (${'es_' + entityId + '_QT_' + pk}, ${entityId}, 'QT', ${pk}, 1, 0, now())
-      ON CONFLICT ("entityId", "docType", "periodKey") DO NOTHING`;
+      ON CONFLICT DO NOTHING`;
     const rows = await tx.$queryRaw<{ id: string; nextValue: number; highestIssued: number }[]>`
       SELECT "id", "nextValue", "highestIssued" FROM "EntitySequence"
       WHERE "entityId" = ${entityId} AND "docType" = 'QT' AND "periodKey" = ${pk} FOR UPDATE`;

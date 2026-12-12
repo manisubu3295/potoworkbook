@@ -1,10 +1,11 @@
 import { ValidationPipe } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { config } from './common/config';
+import { AppExceptionFilter } from './common/exception.filter';
 import { assertProductionConfig, docsEnabled } from './common/production-check';
 
 export async function createApp() {
@@ -13,6 +14,7 @@ export async function createApp() {
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.enableCors({ origin: config.webOrigin, credentials: true });
   app.useBodyParser('json', { limit: '5mb' });
+  app.useGlobalFilters(new AppExceptionFilter(app.get(HttpAdapterHost).httpAdapter));
   app.useGlobalPipes(new ValidationPipe({ whitelist: false, transform: true }));
   app.enableShutdownHooks();
   // OpenAPI docs: on in development; in production only when DOCS_ENABLED=true

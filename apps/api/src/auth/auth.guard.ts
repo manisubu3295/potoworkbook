@@ -18,7 +18,13 @@ export function readToken(req: any): string | null {
       .split(';')
       .map((c) => c.trim())
       .find((c) => c.startsWith(`${SESSION_COOKIE}=`));
-    if (m) return decodeURIComponent(m.slice(SESSION_COOKIE.length + 1));
+    if (m) {
+      try {
+        return decodeURIComponent(m.slice(SESSION_COOKIE.length + 1));
+      } catch {
+        return null; // a damaged cookie counts as signed out
+      }
+    }
   }
   return null;
 }

@@ -62,6 +62,31 @@ docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.production
 - Storage: use an encrypted bucket (S3 default encryption) or an encrypted server disk.
 - The AI reader (Gemini Flash) sends page images to Google. It is off unless GEMINI_API_KEY is set, and the AI step can be switched off in Settings › Bill reading.
 
+## Load, stress and chaos tests
+
+`scripts/load/` tests the API the way production meets it. Run it on a staging box or a PC, never against production: it creates its own `pow_load` database and stops/starts the Docker containers during the chaos test.
+
+```bash
+node scripts/load/setup-db.js                      # fresh pow_load database (never touches pow)
+# start an API on :4100 and a worker with DATABASE_URL=.../pow_load and REDIS_URL=redis://127.0.0.1:6391/1
+node scripts/load/run.js setup                     # 10 admins, 10 staff, 2 viewers, all signed in
+node scripts/load/run.js concurrency               # double taps, 60 approvals at once, stock races, numbering
+node scripts/load/run.js abuse                     # 50 malformed / hostile requests, size limits, access control
+node scripts/load/run.js load                      # 22 users, realistic mix, 90 s
+RATE_LIMIT_PER_MINUTE=100000000 (on the API)  node scripts/load/run.js stress   # ramp 25 to 400 clients
+node scripts/load/run.js volume                    # 25k bills, 8k orders, then the heavy pages and exports
+node scripts/load/run.js ratelimit                 # sign-in limit, per-user limit, lockout
+node scripts/load/run.js chaos                     # Redis, Postgres and the extractor stopped under load
+```
+
+Results are written to `scripts/load/results/`.
+
+What the API does when something breaks:
+- Database down or restarting: requests answer 503 "The database is not answering just now" at once (no hang); the API recovers by itself when it is back.
+- Redis down: pages keep working; uploads are saved and answered normally, and the worker queues them when Redis returns (sweep every minute).
+- Bill reader (extractor) down: the worker retries for about 2½ minutes, then the bill falls back to manual entry with a plain message.
+- Rate limits count per signed-in user, so many staff behind one office connection do not share one allowance.
+
 ## Health and logs
 
 - `GET /api/health` returns `{ ok: true, db: true }` while the database answers; Docker restarts unhealthy containers.

@@ -40,7 +40,7 @@ export class NumberingService {
     await tx.$executeRaw`
       INSERT INTO "NumberSequence" ("id", "entityId", "districtId", "docType", "periodKey", "scope", "nextValue", "highestIssued", "updatedAt")
       VALUES (${'seq_' + opts.districtId + '_' + opts.docType + '_' + pk + (scope ? '_' + scope : '')}, ${opts.entityId}, ${opts.districtId}, ${opts.docType}::"DocType", ${pk}, ${scope}, 1, 0, now())
-      ON CONFLICT ("entityId", "districtId", "docType", "periodKey", "scope") DO NOTHING`;
+      ON CONFLICT DO NOTHING`;
 
     const rows = await tx.$queryRaw<{ id: string; nextValue: number; highestIssued: number }[]>`
       SELECT "id", "nextValue", "highestIssued" FROM "NumberSequence"
@@ -135,7 +135,7 @@ export class NumberingService {
     await tx.$executeRaw`
       INSERT INTO "EntitySequence" ("id", "entityId", "docType", "periodKey", "nextValue", "highestIssued", "updatedAt")
       VALUES (${'es_' + entityId + '_IND_' + siteId + '_' + pk}, ${entityId}, ${docType}, ${pk}, 1, 0, now())
-      ON CONFLICT ("entityId", "docType", "periodKey") DO NOTHING`;
+      ON CONFLICT DO NOTHING`;
     const rows = await tx.$queryRaw<{ id: string; nextValue: number; highestIssued: number }[]>`
       SELECT "id", "nextValue", "highestIssued" FROM "EntitySequence"
       WHERE "entityId" = ${entityId} AND "docType" = ${docType} AND "periodKey" = ${pk} FOR UPDATE`;
@@ -220,7 +220,7 @@ export class NumberingService {
       await tx.$executeRaw`
         INSERT INTO "NumberSequence" ("id", "entityId", "districtId", "docType", "periodKey", "scope", "nextValue", "highestIssued", "updatedAt")
         VALUES (${'seq_' + districtId + '_' + docType + '_' + pk + (scope ? '_' + scope : '')}, ${district.entityId}, ${districtId}, ${docType}::"DocType", ${pk}, ${scope}, 1, 0, now())
-        ON CONFLICT ("entityId", "districtId", "docType", "periodKey", "scope") DO NOTHING`;
+        ON CONFLICT DO NOTHING`;
       const rows = await tx.$queryRaw<{ id: string; highestIssued: number }[]>`
         SELECT "id", "highestIssued" FROM "NumberSequence"
         WHERE "entityId" = ${district.entityId} AND "districtId" = ${districtId} AND "docType" = ${docType}::"DocType" AND "periodKey" = ${pk} AND "scope" = ${scope}

@@ -69,14 +69,14 @@ export class StockController {
   }
 
   /** Every movement of a site, oldest first (cancelled issues included, flagged). */
-  private async moves(siteId: string): Promise<Move[]> {
+  private async moves(siteId: string, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<Move[]> {
     const [wb, issues] = await Promise.all([
-      this.prisma.workbookEntry.findMany({
+      db.workbookEntry.findMany({
         where: { siteId, qty: { not: null }, OR: [{ category: null }, { category: { not: 'charges' } }] },
         orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
         select: { item: true, unit: true, qty: true, rate: true, date: true, vendorName: true, billNo: true, poNumber: true, revision: true, isAdjustment: true, orderId: true },
       }),
-      this.prisma.stockIssue.findMany({ where: { siteId }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }),
+      db.stockIssue.findMany({ where: { siteId }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }),
     ]);
     const out: Move[] = [];
     for (const r of wb)
@@ -175,35 +175,41 @@ export class StockController {
     if (!lines.length) throw fail.bad('Add at least one item with a quantity.');
     if (lines.length > 100) throw fail.bad('At most 100 items at a time.');
     const str = (s: unknown, n: number) => (typeof s === 'string' && s.trim() ? s.trim().slice(0, n) : null);
-    const stock = new Map(this.statement(await this.moves(site.id)).map((r) => [r.key, r]));
-    const asked = new Map<string, number>();
-    for (const l of lines) asked.set(l.key, r3((asked.get(l.key) ?? 0) + Number(l.qty)));
-    for (const [key, qty] of asked) {
-      const r = stock.get(key);
-      if (!r) throw fail.bad('One of the items is not in stock at this site.', 'Pick items from the list.');
-      if (qty > r.closing + 1e-9) throw fail.bad(`Only ${r.closing} ${r.unit ?? ''} of ${r.item} is in stock.`.replace(/\s+/g, ' '), 'Lower the quantity.');
-    }
-    const created = await this.prisma.$transaction(
-      [...asked].map(([key, qty]) => {
+    // check and write under one per-site lock: two issues at the same moment must not both take the last bags
+    const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'stock-issue:' + site.id}))::text`;
+      const stock = new Map(this.statement(await this.moves(site.id, tx)).map((r) => [r.key, r]));
+      const asked = new Map<string, number>();
+      for (const l of lines) asked.set(l.key, r3((asked.get(l.key) ?? 0) + Number(l.qty)));
+      for (const [key, qty] of asked) {
+        const r = stock.get(key);
+        if (!r) throw fail.bad('One of the items is not in stock at this site.', 'Pick items from the list.');
+        if (qty > r.closing + 1e-9) throw fail.bad(`Only ${r.closing} ${r.unit ?? ''} of ${r.item} is in stock.`.replace(/\s+/g, ' '), 'Lower the quantity.');
+      }
+      const out = [];
+      for (const [key, qty] of asked) {
         const r = stock.get(key)!;
-        return this.prisma.stockIssue.create({
-          data: {
-            entityId: site.district.entityId,
-            districtId: site.districtId,
-            siteId: site.id,
-            date: new Date(`${date}T00:00:00Z`),
-            item: r.item,
-            itemKey: key,
-            unit: r.unit,
-            qty: new Prisma.Decimal(qty),
-            issuedTo: str(body.issuedTo, 200),
-            purpose: str(body.purpose, 300),
-            remarks: str(body.remarks, 500),
-            createdById: u.id,
-          },
-        });
-      }),
-    );
+        out.push(
+          await tx.stockIssue.create({
+            data: {
+              entityId: site.district.entityId,
+              districtId: site.districtId,
+              siteId: site.id,
+              date: new Date(`${date}T00:00:00Z`),
+              item: r.item,
+              itemKey: key,
+              unit: r.unit,
+              qty: new Prisma.Decimal(qty),
+              issuedTo: str(body.issuedTo, 200),
+              purpose: str(body.purpose, 300),
+              remarks: str(body.remarks, 500),
+              createdById: u.id,
+            },
+          }),
+        );
+      }
+      return out;
+    }, { timeout: 30_000, maxWait: 15_000 });
     for (const c of created) await this.audit.log(u, 'CREATE', 'StockIssue', c.id, null, { item: c.item, qty: c.qty, unit: c.unit, date, siteId: site.id, issuedTo: c.issuedTo });
     return { ok: true, ids: created.map((c) => c.id) };
   }

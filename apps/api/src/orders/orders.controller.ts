@@ -279,6 +279,9 @@ export class OrdersController {
     const t = contentTotals(content);
     const now = new Date();
     const order = await this.prisma.$transaction(async (tx) => {
+      // claim the bill first: a double tap or two people at once must not make two orders (the row lock makes the second wait, then find it taken)
+      const claimed = await tx.bill.updateMany({ where: { id: bill.id, status: 'REVIEWED' }, data: { status: 'PO_CREATED' } });
+      if (!claimed.count) throw fail.conflict('An order already exists for this bill.', 'Open the existing order from the purchase.');
       const orderDate = bill.billDate ? new Date(new Date(bill.billDate).getTime() - 24 * 60 * 60 * 1000) : now;
       content.indentNo = await this.allocateIndent(tx, bill.entityId, bill.districtId, bill.siteId, orderDate);
       const o = await tx.order.create({

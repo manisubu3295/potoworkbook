@@ -1,13 +1,14 @@
 import { Controller, Get, Module, ServiceUnavailableException } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
-import { SkipThrottle, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { SkipThrottle, ThrottlerModule } from '@nestjs/throttler';
 import { AuditModule } from './audit/audit.module';
 import { AuthController } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
 import { config } from './common/config';
 import { Public } from './common/decorators';
+import { UserThrottlerGuard } from './common/throttle.guard';
 import { PrismaModule, PrismaService } from './common/prisma.service';
 import { MastersController } from './masters/masters.controller';
 import { SettingsModule } from './masters/settings.service';
@@ -37,7 +38,8 @@ class HealthController {
 @Module({
   imports: [
     JwtModule.register({ global: true, secret: config.jwtSecret, signOptions: { expiresIn: `${config.jwtTtlMinutes}m` } }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 600 }]),
+    // requests per minute for each signed-in user (or each address when not signed in)
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 600) }]),
     PrismaModule,
     AuditModule,
     StorageModule,
@@ -46,6 +48,6 @@ class HealthController {
     ...FEATURE_MODULES,
   ],
   controllers: [HealthController, AuthController, UsersController, MastersController],
-  providers: [AuthService, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: AuthGuard }],
+  providers: [AuthService, { provide: APP_GUARD, useClass: UserThrottlerGuard }, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

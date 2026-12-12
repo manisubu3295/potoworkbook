@@ -34,3 +34,6 @@ fixtures/poterms.jpeg
 fixtures/rate comparision.jpeg
 fixtures/NEW STOCK DETAILS- Manivakkam.xlsx
 fixtures/files/NEW STOCK DETAILS- Manivakkam.xlsx
+
+# load-test output (contains test tokens)
+scripts/load/results/

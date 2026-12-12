@@ -46,7 +46,19 @@ export class PipelineService {
     private notifications: NotificationsService,
   ) {}
 
-  async processFile(fileId: string) {
+  /** Files saved but never picked up (the queue was down when they were uploaded). */
+  async strandedFiles(olderThanMs: number) {
+    const rows = await this.prisma.sourceFile.findMany({
+      where: { status: 'UPLOADED', createdAt: { lt: new Date(Date.now() - olderThanMs) } },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+      take: 200,
+    });
+    return rows.map((r) => r.id);
+  }
+
+  /** `retryLater`: the queue will try again, so a reader outage does not fall back to manual entry yet. */
+  async processFile(fileId: string, opts: { retryLater?: boolean } = {}) {
     const file = await this.prisma.sourceFile.findUniqueOrThrow({ where: { id: fileId } });
     if (file.status === 'DONE') return;
     await this.prisma.sourceFile.update({ where: { id: fileId }, data: { status: 'EXTRACTING', progress: 5, error: null } });
@@ -83,7 +95,13 @@ export class PipelineService {
         created.length === 1 ? `/bills/${created[0]}` : `/bills?file=${file.id}`,
       );
     } catch (e: any) {
+      if (opts.retryLater && readerUnreachable(e)) {
+        this.log.warn(`File ${fileId}: bill reader not reachable, will retry (${e.message})`);
+        await this.prisma.sourceFile.update({ where: { id: fileId }, data: { status: 'UPLOADED', progress: 0, error: 'Waiting for the bill reader; it will try again shortly.' } });
+        throw e;
+      }
       this.log.error(`File ${fileId} failed: ${e.message}`);
+      if (readerUnreachable(e)) e.message = 'The bill reader was not running. Enter the bill by hand, or upload the file again later.';
       // Never lose the upload: create a blank bill the user can fill in by hand.
       const existing = await this.prisma.bill.count({ where: { fileId } });
       if (!existing) await this.createBill(file, emptyBill([1]), null, 'MANUAL', { error: e.message }, settings, 'FAILED');
@@ -287,3 +305,9 @@ export class PipelineService {
 }
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+/** Network-level failure reaching the extractor (not a problem with the file itself). */
+export function readerUnreachable(e: any): boolean {
+  const text = `${e?.message ?? ''} ${e?.cause?.code ?? ''} ${e?.cause?.message ?? ''}`;
+  return /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|UND_ERR|socket hang up|other side closed|\b50[234]\b/i.test(text);
+}
