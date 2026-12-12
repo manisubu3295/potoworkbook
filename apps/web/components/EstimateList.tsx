@@ -3,10 +3,11 @@ import { CheckCircle2, FileDown, Pencil, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import useSWR from 'swr';
 import { displayDate } from '@pow/core';
-import { api } from '@/lib/api';
+import { api, fetcher } from '@/lib/api';
 import { useToast } from '@/components/toast';
-import { Button, Money } from '@/components/ui';
+import { Button, Money, SearchSelect } from '@/components/ui';
 
 export interface EstimateRow {
   id: string;
@@ -24,13 +25,15 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
   const router = useRouter();
   const toast = useToast();
   const [pct, setPct] = useState('');
+  const [shopName, setShopName] = useState('');
   const [busy, setBusy] = useState(false);
+  const { data: shopData, error: shopError } = useSWR<{ shops: { name: string; address: string | null }[] }>(estimates.length ? `/estimates/${estimates[0].id}` : null, fetcher);
   const bad = pct.trim() !== '' && (!/^-?\d+(\.\d{1,2})?$/.test(pct.trim()) || Number(pct) < -50 || Number(pct) > 200);
 
   const make = async () => {
     setBusy(true);
     try {
-      const r = await api<{ id: string }>(createUrl, { method: 'POST', json: { marginPct: pct.trim() === '' ? null : Number(pct) } });
+      const r = await api<{ id: string }>(createUrl, { method: 'POST', json: { marginPct: estimates.length && pct.trim() !== '' ? Number(pct) : null, ...(estimates.length && shopName ? { sourceShopName: shopName } : {}) } });
       await onCreated?.();
       router.push(`/estimates/${r.id}`);
     } catch (e) {
@@ -67,8 +70,12 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
       )}
       {canCreate && (
         <div className="mt-3 flex flex-wrap items-end gap-2">
-          <label className="min-w-[150px] flex-1 sm:flex-none">
-            <span className="mb-1 block text-sm font-medium">{estimates.length ? 'Another one at' : 'Rate'}</span>
+          {estimates.length > 0 && <div className="min-w-[200px] flex-1">
+            <span className="mb-1 block text-sm font-medium">Shop</span>
+            <SearchSelect ariaLabel="Shop" value={shopName} options={(shopData?.shops ?? []).map((shop) => ({ value: shop.name, label: shop.name, hint: shop.address ?? undefined }))} onChange={setShopName} disabled={disabled || !shopData} placeholder={shopError ? 'Shops unavailable' : !shopData ? 'Loading shops...' : 'Select a shop'} />
+          </div>}
+          {estimates.length > 0 && <label className="min-w-[150px] flex-1 sm:flex-none">
+            <span className="mb-1 block text-sm font-medium">Rate</span>
             <span className="flex items-center gap-2">
               <span className="whitespace-nowrap text-sm text-ink-muted">Bill rate +</span>
               <input
@@ -82,11 +89,11 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
               />
               <span className="text-sm text-ink-muted">%</span>
             </span>
-          </label>
+          </label>}
           <Button className="w-full sm:w-auto" variant={estimates.length ? 'secondary' : 'primary'} loading={busy} disabled={disabled || bad} onClick={make}>
             <Plus className="h-4 w-4" /> {estimates.length ? 'Make another quotation' : 'Make quotation'}
           </Button>
-          <p className="help w-full">{bad ? 'Type a number between -50 and 200, for example 5.' : 'Leave it empty for the bill rate. Every item rate goes up by this percentage; you can still change any line after.'}</p>
+          {estimates.length > 0 && <p className="help w-full">{bad ? 'Type a number between -50 and 200, for example 5.' : 'Leave the rate empty to use the bill rate.'}</p>}
         </div>
       )}
     </div>

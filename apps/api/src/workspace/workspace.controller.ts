@@ -9,6 +9,7 @@ import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { assertDistrict, districtWhere } from '../common/scope';
 import { SettingsService } from '../masters/settings.service';
+import { NumberingService } from '../numbering/numbering.service';
 
 export interface WorkspaceSettings {
   /** first financial year offered on the year picker (start year, e.g. 2026 for 26-27) */
@@ -33,7 +34,7 @@ const bounds = (fy: string | undefined) => {
 @ApiTags('workspace')
 @Controller()
 export class WorkspaceController {
-  constructor(private prisma: PrismaService, private settings: SettingsService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private settings: SettingsService, private audit: AuditService, private numbering: NumberingService) {}
 
   @Get('workspace/years')
   async years() {
@@ -83,19 +84,25 @@ export class WorkspaceController {
 
   /** Inside a site: its addresses and the purchases of the chosen year, by type (PO or WO). */
   @Get('workspace/sites/:id')
-  async site(@CurrentUser() u: AuthUser, @Param('id') id: string, @Query('fy') fy?: string, @Query('type') type?: string) {
+  async site(@CurrentUser() u: AuthUser, @Param('id') id: string, @Query('fy') fy?: string, @Query('type') type?: string, @Query('from') from?: string, @Query('to') to?: string) {
     const site = await this.prisma.site.findUnique({ where: { id }, include: { district: { include: { entity: true } } } });
     if (!site) throw fail.notFound('The site');
     assertDistrict(u, site.districtId);
     const range = bounds(fy);
     // one list for the site: Purchase Orders and Work Orders together (type kept only for old links)
     const t = type === 'WO' ? 'WO' : type === 'PO' ? 'PO' : null;
+    // optional date filter on the bill date (upload date when a bill has no date yet)
+    const day = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+    const dates = day(from) || day(to) ? { ...(day(from) ? { gte: new Date(`${from}T00:00:00+05:30`) } : {}), ...(day(to) ? { lte: new Date(`${to}T23:59:59.999+05:30`) } : {}) } : null;
     const bills = await this.prisma.bill.findMany({
       where: {
         siteId: id,
         kind: 'BILL',
         ...(t ? { OR: [{ orderType: t }, ...(t === 'PO' ? [{ orderType: null }] : [])] } : {}),
-        ...(range ? { AND: [{ OR: [{ billDate: range }, { billDate: null, createdAt: range }] }] } : {}),
+        AND: [
+          ...(range ? [{ OR: [{ billDate: range }, { billDate: null, createdAt: range }] }] : []),
+          ...(dates ? [{ OR: [{ billDate: dates }, { billDate: null, createdAt: dates }] }] : []),
+        ],
       },
       // in date order: bill date first, then when it was uploaded (1, 2, 3 ...)
       orderBy: [{ billDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
@@ -117,7 +124,7 @@ export class WorkspaceController {
     });
     const billIds = bills.map((b) => b.id);
     const [orders, vq, eq, ests, pendingFiles, manualOrders] = await Promise.all([
-      this.prisma.order.findMany({ where: { billId: { in: billIds } }, select: { id: true, billId: true, status: true, number: true, seqId: true, revision: true, type: true } }),
+      this.prisma.order.findMany({ where: { billId: { in: billIds } }, select: { id: true, billId: true, status: true, number: true, numberSeq: true, seqId: true, revision: true, type: true } }),
       this.prisma.bill.groupBy({ by: ['forBillId'], where: { forBillId: { in: billIds }, status: { in: ['REVIEWED', 'PO_CREATED'] } }, _count: { _all: true } }),
       this.prisma.quotation.findMany({ where: { billId: { in: billIds }, status: 'ISSUED' }, select: { billId: true } }),
       this.prisma.estimate.findMany({ where: { billId: { in: billIds } }, select: { billId: true, number: true } }),
@@ -127,7 +134,7 @@ export class WorkspaceController {
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.order.findMany({
-        where: { siteId: id, billId: null, ...(t ? { type: t } : {}), ...(range ? { docDate: range } : {}) },
+        where: { siteId: id, billId: null, ...(t ? { type: t } : {}), AND: [...(range ? [{ docDate: range }] : []), ...(dates ? [{ docDate: dates }] : [])] },
         orderBy: { createdAt: 'desc' },
         select: { id: true, status: true, number: true, seqId: true, type: true, grandTotal: true, content: true, createdAt: true },
       }),
@@ -148,7 +155,11 @@ export class WorkspaceController {
         entity: { id: site.district.entity.id, name: site.district.entity.name, shortCode: site.district.entity.shortCode, address: site.district.entity.address, gstin: site.district.entity.gstin },
       },
       pendingFiles,
-      purchases: bills.map(({ file, ...b }, i) => {
+      purchases: bills
+        .map((b, i) => ({ b, i, o: orders.find((x) => x.billId === b.id && x.status !== 'CANCELLED' && x.numberSeq != null) }))
+        // numbered orders first, by number (01, 02, 03 ...; POs before WOs), then the rest in bill-date order
+        .sort((x, y) => (x.o && y.o ? (x.o.type === y.o.type ? x.o.numberSeq! - y.o.numberSeq! : x.o.type === 'PO' ? -1 : 1) : x.o ? -1 : y.o ? 1 : x.i - y.i))
+        .map(({ b: { file, ...b } }, i) => {
         const o = orders.find((x) => x.billId === b.id && x.status !== 'CANCELLED') ?? orders.find((x) => x.billId === b.id);
         const quotes = (vq.find((x) => x.forBillId === b.id)?._count._all ?? 0) + (eq.some((x) => x.billId === b.id) ? 1 : 0);
         const est = ests.find((x) => x.billId === b.id);
@@ -181,8 +192,9 @@ export class WorkspaceController {
     const s = (v: unknown, max: number) => (v == null ? null : String(v).trim().slice(0, max) || null);
     const name = body.name === undefined ? site.name : s(body.name, 200);
     if (!name) throw fail.bad('The site name is required.', 'For example "Chennai - Kelambakkam".');
-    const code = body.code === undefined ? site.code : normalizeSiteCode(body.code);
-    if (!code) throw fail.bad('The site code must be 2 or 3 letters.', 'For example KK for Kanyakumari, or MAD for Madurai. It goes into the order numbers, like AV/KK/03.');
+    // optional: order numbers carry the district code (AV/KK/01/26-27); a site code is only used by a {SITE} pattern
+    const code = body.code === undefined ? site.code : body.code === null || String(body.code).trim() === '' ? null : normalizeSiteCode(body.code);
+    if (body.code && String(body.code).trim() !== '' && !code) throw fail.bad('The site code must be 2 or 3 letters.', 'For example KVR. Leave it empty if not needed.');
     await this.siteNameAndCodeFree(site.district.entityId, site.districtId, id, name, code);
     const data = {
       name,
@@ -200,6 +212,50 @@ export class WorkspaceController {
     const updated = await this.prisma.site.update({ where: { id }, data: { ...data, setupAt: site.setupAt ?? new Date(), setupById: site.setupById ?? u.id } });
     await this.audit.log(u, site.setupAt ? 'EDIT' : 'SETUP', 'Site', id, site.setupAt ? { name: site.name, code: site.code, address: site.address, billingName: site.billingName, billingAddress: site.billingAddress, billingGstin: site.billingGstin, billAddress: site.billAddress } : null, data);
     return updated;
+  }
+
+  /** The site's own PO, WO and indent counts for a financial year: next number and last given. */
+  @Get('sites/:id/numbering')
+  async siteNumbering(@CurrentUser() u: AuthUser, @Param('id') id: string, @Query('fy') fy?: string) {
+    const site = await this.prisma.site.findUnique({ where: { id } });
+    if (!site) throw fail.notFound('The site');
+    assertDistrict(u, site.districtId);
+    return this.numbering.sitePreview(id, NumberingService.fyDate(fy));
+  }
+
+  /** Admin: where the site's PO, WO and indent counts start (e.g. carrying on from paper orders). */
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Put('sites/:id/numbering')
+  async setSiteNumbering(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { fy?: string; PO?: number; WO?: number; IND?: number }) {
+    const site = await this.prisma.site.findUnique({ where: { id } });
+    if (!site) throw fail.notFound('The site');
+    assertDistrict(u, site.districtId);
+    const date = NumberingService.fyDate(body.fy);
+    const before = await this.numbering.sitePreview(id, date);
+    const num = (v: unknown) => (v === undefined || v === null || v === '' ? null : Number(v));
+    const changes: Record<string, number> = {};
+    const names = { PO: 'Purchase Order', WO: 'Work Order', IND: 'indent' } as const;
+    for (const t of ['PO', 'WO', 'IND'] as const) {
+      const n = num(body[t]);
+      if (n == null) continue;
+      if (!Number.isInteger(n) || n < 1) throw fail.bad(`The next ${names[t]} number must be a whole number of 1 or more.`);
+      if (n <= before[t].highestIssued) throw fail.bad(`The next ${names[t]} number must be higher than ${before[t].highestIssued}, the last one used.`, `Enter ${before[t].highestIssued + 1} or more.`);
+    }
+    for (const t of ['PO', 'WO'] as const) {
+      const n = num(body[t]);
+      if (n != null && n !== before[t].nextValue) {
+        await this.numbering.setNext(site.districtId, t, n, date, id);
+        changes[t] = n;
+      }
+    }
+    const ind = num(body.IND);
+    if (ind != null && ind !== before.IND.nextValue) {
+      await this.numbering.setNextIndent(id, ind, date);
+      changes.IND = ind;
+    }
+    if (Object.keys(changes).length)
+      await this.audit.log(u, 'EDIT', 'Site', id, { nextNumbers: { PO: before.PO.nextValue, WO: before.WO.nextValue, IND: before.IND.nextValue } }, { nextNumbers: changes, fy: before.fy });
+    return this.numbering.sitePreview(id, date);
   }
 
   /** A new site (several projects can share one city, e.g. Chennai - Kelambakkam, Chennai - Kovur). */

@@ -110,7 +110,7 @@ export class BillsController {
   @Get()
   async list(
     @CurrentUser() u: AuthUser,
-    @Query() q: { status?: string; districtId?: string; siteId?: string; fileId?: string; q?: string; kind?: string; page?: string; mine?: string },
+    @Query() q: { status?: string; districtId?: string; siteId?: string; fileId?: string; q?: string; kind?: string; page?: string; mine?: string; from?: string; to?: string; sort?: string },
   ) {
     const where: Prisma.BillWhereInput = { ...districtWhere(u) };
     if (q.status) where.status = { in: q.status.split(',') as BillStatus[] };
@@ -121,14 +121,28 @@ export class BillsController {
     if (q.mine === '1') where.createdById = u.id;
     if (q.q?.trim()) {
       const t = q.q.trim();
-      where.OR = [{ vendorName: { contains: t, mode: 'insensitive' } }, { billNo: { contains: t, mode: 'insensitive' } }, { vendorGstin: { contains: t.toUpperCase() } }];
+      where.OR = [
+        { vendorName: { contains: t, mode: 'insensitive' } },
+        { billNo: { contains: t, mode: 'insensitive' } },
+        { vendorGstin: { contains: t.toUpperCase() } },
+        { file: { originalName: { contains: t, mode: 'insensitive' } } },
+      ];
     }
+    // dates: the bill date, or the upload day for a bill whose date was not read
+    const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+    const from = q.from && isoDay.test(q.from) ? new Date(`${q.from}T00:00:00+05:30`) : null;
+    const to = q.to && isoDay.test(q.to) ? new Date(`${q.to}T23:59:59.999+05:30`) : null;
+    if (from || to) {
+      const range = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
+      where.AND = [{ OR: [{ billDate: range }, { billDate: null, createdAt: range }] }];
+    }
+    const dir: Prisma.SortOrder = q.sort === 'oldest' ? 'asc' : 'desc';
     const take = 30;
     const page = Math.max(1, Number(q.page) || 1);
     const [rows, total] = await Promise.all([
       this.prisma.bill.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ billDate: { sort: dir, nulls: 'last' } }, { createdAt: dir }],
         take,
         skip: (page - 1) * take,
         select: {

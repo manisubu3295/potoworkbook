@@ -131,9 +131,7 @@ function SitePicker({ fy, onChangeYear }: { fy: string; onChangeYear: () => void
                     <Building2 className="h-5 w-5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold">
-                      {s.name} {s.code && <span className="ml-1 text-xs font-medium text-navy-700">{s.code}</span>}
-                    </p>
+                    <p className="truncate font-semibold">{s.name}</p>
                     <p className="flex items-center gap-1 text-xs text-ink-muted">
                       <MapPin className="h-3 w-3" /> {s.district.name}
                     </p>
@@ -141,11 +139,7 @@ function SitePicker({ fy, onChangeYear }: { fy: string; onChangeYear: () => void
                   <ChevronRight className="h-5 w-5 text-ink-faint" />
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
-                  {!s.setupDone ? (
-                    <span className="chip bg-attention-bg text-attention">Set up site</span>
-                  ) : (
-                    !s.code && <span className="chip bg-attention-bg text-attention">Add site code</span>
-                  )}
+                  {!s.setupDone && <span className="chip bg-attention-bg text-attention">Set up site</span>}
                   {s.toCheck > 0 && <span className="chip bg-attention-bg text-attention">{s.toCheck} to check</span>}
                   {s.pending > 0 && <span className="chip bg-navy-50 text-navy-700">{s.pending} awaiting approval</span>}
                   {s.approved > 0 && <span className="chip bg-ok-bg text-ok">{s.approved} approved</span>}
@@ -155,7 +149,7 @@ function SitePicker({ fy, onChangeYear }: { fy: string; onChangeYear: () => void
               {can('upload') && s.setupDone && (
                 <Link
                   href={`/sites/${s.id}?edit=1`}
-                  aria-label={`Edit ${s.name}: name, code and addresses`}
+                  aria-label={`Edit ${s.name}: name and addresses`}
                   className="absolute bottom-2 right-2 grid h-10 w-10 place-items-center rounded-lg text-ink-muted hover:bg-navy-50 hover:text-navy-800"
                 >
                   <Pencil className="h-4 w-4" />
@@ -175,7 +169,6 @@ function AddSite({ onClose, onAdded }: { onClose: () => void; onAdded: () => voi
   const { me, rememberPrefs } = useSession();
   const toast = useToast();
   const [name, setName] = useState('');
-  const [code, setCode] = useState('');
   const [districtId, setDistrictId] = useState<string>(me?.prefs?.districtId ?? (me?.districts.length === 1 ? me.districts[0].id : ''));
   const [busy, setBusy] = useState(false);
   return (
@@ -190,11 +183,11 @@ function AddSite({ onClose, onAdded }: { onClose: () => void; onAdded: () => voi
           </Button>
           <Button
             loading={busy}
-            disabled={!name.trim() || !districtId || (code.length > 0 && code.length < 2)}
+            disabled={!name.trim() || !districtId}
             onClick={async () => {
               setBusy(true);
               try {
-                await api('/workspace/sites', { method: 'POST', json: { name: name.trim(), districtId, code: code || undefined } });
+                await api('/workspace/sites', { method: 'POST', json: { name: name.trim(), districtId } });
                 rememberPrefs({ districtId });
                 toast.ok(`Site "${name.trim()}" added`);
                 onAdded();
@@ -215,15 +208,6 @@ function AddSite({ onClose, onAdded }: { onClose: () => void; onAdded: () => voi
       </Field>
       <Field label="District" className="mt-3">
         <SearchSelect ariaLabel="District" value={districtId} onChange={setDistrictId} options={(me?.districts ?? []).map((d) => ({ value: d.id, label: d.name, hint: d.code })).sort((a, b) => a.label.localeCompare(b.label))} placeholder="Pick district" />
-      </Field>
-      <Field label="Site code" help="2 or 3 letters, used in order numbers like AV/KK/03. You can also add it when you first open the site." className="mt-3">
-        <input
-          className="input w-32 uppercase tracking-wider"
-          value={code}
-          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))}
-          autoCapitalize="characters"
-          placeholder="KK"
-        />
       </Field>
       <p className="help mt-3">You fill in the addresses the first time you open the site.</p>
     </Modal>

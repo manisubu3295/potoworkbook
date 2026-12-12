@@ -185,7 +185,7 @@ model IssuedNumber {
   issuedAt   DateTime @default(now())
   issuedById String?
 
-  @@unique([entityId, docType, periodKey, number])
+  @@unique([entityId, docType, periodKey, scope, number])
   @@unique([entityId, districtId, docType, periodKey, scope, seq])
 }
 
@@ -209,6 +209,7 @@ model Site {
   active         Boolean   @default(true)
   createdAt      DateTime  @default(now())
   district       District  @relation(fields: [districtId], references: [id])
+  vendors        SiteVendor[]
 
   @@unique([districtId, name])
 }
@@ -229,6 +230,18 @@ model Vendor {
   active      Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  sites       SiteVendor[]
+}
+
+model SiteVendor {
+  siteId    String
+  vendorId  String
+  createdAt DateTime @default(now())
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  vendor    Vendor   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+
+  @@id([siteId, vendorId])
+  @@index([vendorId])
 }
 
 model Item {

@@ -8,11 +8,11 @@ const sans = Noto_Sans({ subsets: ['latin'], variable: '--font-sans', display: '
 const tamil = Noto_Sans_Tamil({ subsets: ['tamil'], variable: '--font-tamil', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: 'PO Workbook',
-  description: 'Purchase orders, work orders and item register from vendor bills',
+  title: 'Purchase Register',
+  description: 'Purchase orders, work orders and purchase register',
   manifest: '/manifest.webmanifest',
   icons: { icon: '/icons/icon.svg', apple: '/icons/icon-192.png' },
-  appleWebApp: { capable: true, title: 'PO Workbook', statusBarStyle: 'default' },
+  appleWebApp: { capable: true, title: 'Purchase Register', statusBarStyle: 'default' },
 };
 
 export const viewport: Viewport = {

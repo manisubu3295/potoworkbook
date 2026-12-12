@@ -78,6 +78,9 @@ export function sanitizeOrderContent(c: any, prev?: OrderContent): OrderContent 
     referenceDate: isoDate(c.referenceDate),
     indentNo: str(c.indentNo, 120),
     indentDate: isoDate(c.indentDate),
+    indentHeading: str(c.indentHeading, 200),
+    indentInstitution: str(c.indentInstitution, 200),
+    indentDepartment: str(c.indentDepartment, 200),
     siteName: str(c.siteName, 200),
     billTo: c.billTo && typeof c.billTo === 'object'
       ? { name: str(c.billTo.name, 300), address: str(c.billTo.address, 1000), gstin: str(c.billTo.gstin, 15), sendBillsTo: str(c.billTo.sendBillsTo, 1000) }
@@ -92,6 +95,7 @@ export function sanitizeOrderContent(c: any, prev?: OrderContent): OrderContent 
     roundToRupee: c.roundToRupee !== false,
     terms: terms(c.terms),
     period: str(c.period, 300),
+    print: printChoices(c.print),
     notes: str(c.notes, 3000),
     signatory: signatory(c.signatory, 'Authorised Signatory'),
     // the bill block always comes from the system, never from the client
@@ -119,6 +123,9 @@ export function sanitizeQuotationContent(c: any, prev: EntityQuotationContent): 
     title: String(c.title ?? prev.title ?? 'QUOTATION').slice(0, 120),
     header: estimateHeader(c.header),
     to: party(c.to),
+    sourceShop: c.sourceShop ? { name: String(c.sourceShop.name ?? '').slice(0, 300), address: str(c.sourceShop.address, 1000) } : null,
+    includeGst: c.includeGst === true,
+    ...(Number.isInteger(prev.draftLayout) && prev.draftLayout! >= 0 && prev.draftLayout! < 10 ? { draftLayout: prev.draftLayout } : {}),
     subject: str(c.subject, 500),
     referenceText: str(c.referenceText, 500),
     referenceDate: isoDate(c.referenceDate),
@@ -136,4 +143,12 @@ export function sanitizeQuotationContent(c: any, prev: EntityQuotationContent): 
     // how prices were set is recorded when the quotation is made and kept
     pricing: prev.pricing,
   };
+}
+
+/** Per-order PDF choices: only true/false for the known keys survive. */
+export function printChoices(v: any): { gst?: boolean; totals?: boolean } | null {
+  if (!v || typeof v !== 'object') return null;
+  const out: { gst?: boolean; totals?: boolean } = {};
+  for (const k of ['gst', 'totals'] as const) if (typeof v[k] === 'boolean') out[k] = v[k];
+  return Object.keys(out).length ? out : null;
 }

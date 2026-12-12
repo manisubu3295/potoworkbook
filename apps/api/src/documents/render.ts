@@ -50,6 +50,8 @@ export interface Letterhead {
 
 export interface RenderDoc {
   kind: 'PO' | 'WO' | 'QUOTATION' | 'ESTIMATE';
+  /** Settings › PDF fields for this kind of document (columns and parts to print) */
+  fields?: Record<string, boolean>;
   title: string;
   status: string;
   number: string | null;
@@ -65,6 +67,8 @@ export interface RenderDoc {
   referenceText?: string | null;
   referenceDate?: string | null;
   subject?: string | null;
+  includeGst?: boolean;
+  draftLayout?: number;
   lines: (DocLine & { amountOverride?: Override })[];
   charges: { label: string; amount: number; taxable: boolean }[];
   totals: ComputedTotals;
@@ -96,17 +100,21 @@ const COLS: { key: keyof TemplateConfig['columns']; head: string; cls?: string; 
 export function renderDocumentHtml(d: RenderDoc): string {
   const t = d.template;
   const th = t.theme;
-  const cols = COLS.filter((c) => t.columns[c.key]);
+  const on = (k: string) => (d.fields && k in d.fields ? d.fields[k] : (t.columns as any)[k] ?? true);
+  const estimateColumns = ['serial', 'description', 'hsn', 'unit', 'qty', 'rate', 'amount'];
+  const cols = COLS.filter((c) => d.kind === 'ESTIMATE'
+    ? estimateColumns.includes(c.key)
+    : c.key === 'description' || c.key === 'amount' || on(c.key));
   const amountCol = cols.findIndex((c) => c.key === 'amount');
   const spanBeforeAmount = amountCol >= 0 ? amountCol : cols.length - 1;
   const intra = d.totals.supplyType === 'INTRA';
-  const isDraft = d.status === 'DRAFT' || d.status === 'PENDING_APPROVAL';
+  const isDraft = d.kind !== 'QUOTATION' && d.kind !== 'ESTIMATE' && (d.status === 'DRAFT' || d.status === 'PENDING_APPROVAL');
   const numberText = d.number ? `${d.number}${d.revision ? `-R${d.revision}` : ''}` : d.draftRef;
 
   const sumRow = (label: string, value: string, strong = false) =>
     `<tr class="${strong ? 'grand' : 'sum'}"><td colspan="${spanBeforeAmount}" class="r">${label}</td><td class="r">${value}</td>${amountCol < cols.length - 1 ? `<td colspan="${cols.length - 1 - amountCol}"></td>` : ''}</tr>`;
 
-  const taxRows = d.totals.taxRows
+  const taxRows = d.kind === 'ESTIMATE' && !d.includeGst ? '' : d.totals.taxRows
     .filter((r) => r.taxable !== 0 || r.cgst || r.sgst || r.igst)
     .map((r) =>
       intra
@@ -116,6 +124,128 @@ export function renderDocumentHtml(d: RenderDoc): string {
     .join('');
 
   const lh = d.letterhead;
+  const draftLayouts = [
+    // 0: Teal · Georgia serif · classic centered double-rule header
+    `body{font-family:Georgia,'Times New Roman','Noto Sans','Noto Sans Tamil',serif}
+.hd{text-align:center;border-bottom:3px double #0f5257;padding-bottom:10px}
+.org h1,.title,.words b{color:#0f5257}
+.title{letter-spacing:2px;margin:12px 0 9px}
+.box{border-color:#a9cbcd;border-radius:6px}
+.box .lbl{color:#0f5257}
+.items th{background:#0f5257}
+tr.grand td{border-top-color:#0f5257;border-bottom-color:#0f5257;background:#edf6f6}`,
+
+    // 1: Forest Green · Trebuchet MS sans · left-aligned top-bar header, swapped party/ref boxes, left signatory
+    `body{font-family:'Trebuchet MS','Noto Sans','Noto Sans Tamil',sans-serif;font-size:9.8pt}
+.hd{border-top:5px solid #1b5e3a;border-bottom:1px solid #b8d6c4;padding:10px 0 8px}
+.org h1,.title,.words b{color:#1b5e3a}
+.title{text-align:left;font-size:13.5pt;letter-spacing:1px}
+.grid{grid-template-columns:1fr 1.25fr}
+.grid>.box:first-child{order:2}
+.box{border-radius:0;border-color:#b8d6c4}
+.box .lbl{color:#1b5e3a}
+.items th{background:#1b5e3a}
+tr.grand td{border-top-color:#1b5e3a;border-bottom-color:#1b5e3a}
+.sign{justify-content:flex-start}`,
+
+    // 2: Burgundy · Book Antiqua / Palatino serif · tinted header banner, full-grid table, centered signatory
+    `body{font-family:'Book Antiqua',Palatino,Georgia,'Noto Sans','Noto Sans Tamil',serif}
+.hd{background:#faf0f2;border-bottom:2px solid #7a263a;padding:10px 12px}
+.org h1,.title,.words b{color:#7a263a}
+.title{border-top:1.5px solid #7a263a;border-bottom:1.5px solid #7a263a;padding:5px 0}
+.box{border-color:#d9bec5;border-radius:2px}
+.box .lbl{color:#7a263a}
+table.items td,table.items th{border:1px solid #d9bec5}
+.items th{background:#7a263a}
+tr.sum td,tr.grand td{border-left:1px solid #d9bec5;border-right:1px solid #d9bec5}
+tr.grand td{border-top:2px solid #7a263a;border-bottom:2px solid #7a263a;background:#faf0f2}
+.sign{justify-content:center}`,
+
+    // 3: Charcoal Slate · Tahoma sans · right-aligned header & title, minimal borderless boxes, light table header, striped rows
+    `body{font-family:Tahoma,'Noto Sans','Noto Sans Tamil',sans-serif;font-size:9.6pt}
+.hd{text-align:right;border-bottom:2px solid #2f3640;padding-bottom:8px}
+.org h1,.title,.words b{color:#2f3640}
+.title{text-align:right;font-size:12.5pt}
+.box{border:0;border-bottom:1.5px solid #b4bcc4;border-radius:0;padding:6px 4px}
+.box .lbl{color:#2f3640}
+.items th{background:#edf0f3;color:#1e242b;border-top:2px solid #2f3640;border-bottom:2px solid #2f3640}
+table.items tbody tr:nth-child(even):not(.sum):not(.grand){background:#f7f8fa}
+tr.grand td{border-top-color:#2f3640;border-bottom-color:#2f3640}`,
+
+    // 4: Burnt Copper · Cambria serif · left vertical accent bar, shaded title band, left-accent boxes
+    `body{font-family:Cambria,Georgia,'Noto Sans','Noto Sans Tamil',serif}
+.hd{border-bottom:0;border-left:6px solid #8c4318;padding:4px 0 4px 12px}
+.org h1,.words b{color:#8c4318}
+.title{text-align:left;background:#fbf3ee;color:#8c4318;padding:6px 10px;border-left:4px solid #8c4318}
+.box{border:0;border-left:3px solid #c99c80;background:#fdfaf8;border-radius:0}
+.box .lbl{color:#8c4318}
+.items th{background:#8c4318}
+tr.grand td{border-top-color:#8c4318;border-bottom-color:#8c4318;background:#fbf3ee}`,
+
+    // 5: Royal Indigo · Verdana sans · equal columns, dashed header rule, outlined title, full-grid table, left signatory
+    `body{font-family:Verdana,'Noto Sans','Noto Sans Tamil',sans-serif;font-size:9.3pt}
+.hd{text-align:center;border-bottom:2px dashed #2b3a8a;padding-bottom:9px}
+.org h1,.title,.words b{color:#2b3a8a}
+.title{border:1.5px solid #2b3a8a;border-radius:4px;padding:4px 10px;background:#f0f2fa}
+.grid{grid-template-columns:1fr 1fr}
+.box{border-color:#b8c0e6;border-radius:8px}
+.box .lbl{color:#2b3a8a}
+table.items td,table.items th{border:1px solid #d1d7f0}
+.items th{background:#2b3a8a}
+tr.grand td{border-top:2px solid #2b3a8a;border-bottom:2px solid #2b3a8a;background:#f0f2fa}
+.sign{justify-content:flex-start}`,
+
+    // 6: Olive Bronze · Times New Roman serif · framed top/bottom header, underlined title, swapped boxes, centered signatory
+    `body{font-family:'Times New Roman',Georgia,'Noto Sans','Noto Sans Tamil',serif;font-size:10.2pt}
+.hd{border-top:2px solid #555b26;border-bottom:2px solid #555b26;padding:8px 0}
+.org h1,.title,.words b{color:#555b26}
+.title{text-decoration:underline;text-underline-offset:4px}
+.grid>.box:first-child{order:2}
+.box{border-color:#c6c9a5;background:#fafbf6;border-radius:0}
+.box .lbl{color:#555b26}
+.items th{background:#555b26}
+tr.grand td{border-top-color:#555b26;border-bottom-color:#555b26}
+.sign{justify-content:center}`,
+
+    // 7: Steel Blue · Calibri / Segoe UI sans · heavy bottom border, right title, tinted box headers, striped rows
+    `body{font-family:Calibri,'Segoe UI','Noto Sans','Noto Sans Tamil',sans-serif}
+.hd{border-bottom:3.5px solid #28527a;padding-bottom:8px}
+.org h1,.title,.words b{color:#28527a}
+.title{text-align:right;border-bottom:1px solid #b9cee0;padding-bottom:4px}
+.box{border-color:#b9cee0;border-radius:5px}
+.box .lbl{color:#28527a;border-bottom:1px solid #dce7f2;padding-bottom:2px;margin-bottom:4px}
+.items th{background:#28527a}
+table.items tbody tr:nth-child(even):not(.sum):not(.grand){background:#f3f7fb}
+tr.grand td{border-top-color:#28527a;border-bottom-color:#28527a;background:#eff5fa}`,
+
+    // 8: Deep Plum · Noto Sans · boxed header, full-width solid title bar, swapped columns, full-grid table
+    `body{font-family:'Noto Sans','Noto Sans Tamil',sans-serif}
+.hd{text-align:center;border:1.5px solid #5c2d66;border-radius:4px;padding:10px 12px;background:#faf6fb}
+.org h1,.words b{color:#5c2d66}
+.title{background:#5c2d66;color:#fff;padding:5px 10px;letter-spacing:2px;margin:10px 0}
+.grid>.box:first-child{order:2}
+.box{border-color:#cfb8d4;border-radius:4px}
+.box .lbl{color:#5c2d66}
+table.items td,table.items th{border:1px solid #dfd0e3}
+.items th{background:#5c2d66}
+tr.grand td{border-top:2px solid #5c2d66;border-bottom:2px solid #5c2d66;background:#f7f0f8}`,
+
+    // 9: Espresso Brown · Arial sans · double-ruled header, left-bordered title, light-tinted table header
+    `body{font-family:Arial,'Noto Sans','Noto Sans Tamil',sans-serif;font-size:9.7pt}
+.hd{border-top:3px solid #4e3629;border-bottom:1px solid #4e3629;padding:9px 0 7px}
+.org h1,.title,.words b{color:#4e3629}
+.title{text-align:left;border-left:5px solid #4e3629;padding-left:8px}
+.box{border-color:#c9b8ae;border-radius:0}
+.box .lbl{color:#4e3629}
+.items th{background:#f7f3f0;color:#4e3629;border-top:2px solid #4e3629;border-bottom:2px solid #4e3629}
+tr.grand td{border-top:2px solid #4e3629;border-bottom:2px solid #4e3629;background:#f7f3f0}`,
+  ];
+  // A saved style stays consistent across preview, PDF and purchase-file renders.
+  // Legacy estimates without a saved choice use a stable number-based fallback.
+  const fallbackLayout = [...numberText].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 0) % draftLayouts.length;
+  const layout = d.kind === 'ESTIMATE'
+    ? Number.isInteger(d.draftLayout) && d.draftLayout! >= 0 && d.draftLayout! < draftLayouts.length ? d.draftLayout! : fallbackLayout
+    : 0;
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(d.title)} ${esc(numberText)}</title><style>
 ${fonts()}
 @page { size: ${t.paper}; margin: 14mm 12mm 18mm 12mm; }
@@ -157,7 +287,8 @@ thead { display: table-header-group; } tr { page-break-inside: avoid; }
 .lock { font-size: 7pt; }
 .foot { margin-top: 14px; font-size: 8pt; color: ${th.muted}; text-align: center; }
 .wm { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 80pt; color: rgba(20,48,90,.06); transform: rotate(-28deg); font-weight: 700; z-index: -1; }
-</style></head><body>
+${d.kind === 'ESTIMATE' ? draftLayouts[layout] : ''}
+</style></head><body${d.kind === 'ESTIMATE' ? ` data-draft-layout="${layout}"` : ''}>
 ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" style="color:rgba(180,35,24,.08)">CANCELLED</div>` : ''}
 <div class="hd">
   ${lh.logoDataUrl ? `<img src="${lh.logoDataUrl}" alt="">` : ''}
@@ -182,7 +313,7 @@ ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" 
   </div>
   <div class="box">
     <table class="refs">
-      <tr><td>${d.kind === 'QUOTATION' ? 'Quotation no.' : d.kind === 'ESTIMATE' ? 'Quotation no.' : d.kind + ' no.'}</td><td><b>${esc(numberText)}</b></td></tr>
+      <tr><td>${d.kind === 'QUOTATION' || d.kind === 'ESTIMATE' ? 'Quotation no.' : d.kind + ' no.'}</td><td><b>${esc(numberText)}</b></td></tr>
       <tr><td>Date</td><td>${esc(displayDate(d.docDate))}</td></tr>
       ${d.refs.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${nl(v)}</td></tr>`).join('')}
     </table>
@@ -207,10 +338,10 @@ ${d.period ? `<div class="refline"><b>Period:</b> ${esc(d.period)}</div>` : ''}
     ${sumRow(`Grand total${d.totals.overridden.includes('grandTotal') ? ' &#128274;' : ''}`, '&#8377; ' + money(d.totals.grandTotal), true)}
   </tbody>
 </table>
-${t.showAmountInWords ? `<div class="words">Amount in words: <b>${esc(d.amountInWords)}</b></div>` : ''}
+${(d.fields && 'amountInWords' in d.fields ? d.fields.amountInWords : t.showAmountInWords) ? `<div class="words">Amount in words: <b>${esc(d.amountInWords)}</b></div>` : ''}
 ${d.notes ? `<div class="terms"><b>Notes</b><div>${nl(d.notes)}</div></div>` : ''}
-${d.terms.length ? `<div class="terms"><b>Terms and conditions</b><ol>${d.terms.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>` : ''}
-<div class="sign"><div><div class="for">For ${esc(d.signatory.forName)}</div><div>${esc(d.signatory.name ?? '')}</div><div>${esc(d.signatory.designation ?? '')}</div><div><b>${esc(d.signatory.label)}</b></div></div></div>
+${d.terms.length && d.fields?.terms !== false ? `<div class="terms"><b>Terms and conditions</b><ol>${d.terms.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>` : ''}
+${d.fields?.signature === false ? '' : `<div class="sign"><div><div class="for">For ${esc(d.signatory.forName)}</div><div>${esc(d.signatory.name ?? '')}</div><div>${esc(d.signatory.designation ?? '')}</div><div><b>${esc(d.signatory.label)}</b></div></div></div>`}
 ${d.footer ? `<div class="foot">${nl(d.footer)}</div>` : ''}
 </body></html>`;
 }
@@ -221,45 +352,78 @@ export interface ComparisonRow {
   gstin?: string | null;
   number?: string | null;
   date?: string | null;
-  amount: number;
+  amount: number | null;
   flags: string[];
+  statusLabel?: string;
 }
 
-/** Comparison statement of quotations actually received (never generated amounts). */
+/**
+ * Rate comparison statement in the client's paper layout: items and quantities, one column per quotation
+ * received with its total, the lowest recommended, and Prepared / Verified / Approved boxes.
+ * Amounts are those printed on the quotations; nothing is generated.
+ */
 export function renderComparisonHtml(o: {
   letterhead: Letterhead;
-  title: string;
-  purchase: [string, string][];
+  heading: string;
+  indentNo?: string | null;
+  indentDate?: string | null;
+  department?: string | null;
+  items: { description: string; qty?: number | null; unit?: string | null }[];
   rows: ComparisonRow[];
-  createdAt: Date;
+  order: { number: string; date: string; type: string } | null;
+  preparedOn: Date;
   template: TemplateConfig;
 }): string {
   const th = o.template.theme;
-  const lowest = Math.min(...o.rows.map((r) => r.amount));
-  const lh = o.letterhead;
+  const lowest = o.rows.filter((row) => row.amount != null).reduce<ComparisonRow | null>((min, row) => !min || row.amount! < min.amount! ? row : min, null);
+  const qty = (i: { qty?: number | null; unit?: string | null }) => (i.qty == null ? '' : `${Number(i.qty).toLocaleString('en-IN', { maximumFractionDigits: 3 })}${i.unit ? ' ' + i.unit : ''}`);
+  const groups: ComparisonRow[][] = [];
+  for (let index = 0; index < o.rows.length; index += 4) groups.push(o.rows.slice(index, index + 4));
+  const tables = groups.map((group) => {
+    const n = group.length;
+    const blanks = group.map(() => '<td></td>').join('');
+    const rowsHtml = o.items.length
+      ? o.items.map((it, i) => `<tr><td class="c">${i + 1}</td><td>${esc(it.description)}</td><td class="c">${esc(qty(it))}</td>${blanks}</tr>`).join('')
+      : `<tr><td class="c">1</td><td>As per list attached</td><td></td>${blanks}</tr>`;
+    return `<table class="comparison"><thead>
+<tr><td class="h1" colspan="${3 + n}" style="color:${th.primary}">${esc(o.heading.toUpperCase())}</td></tr>
+<tr><td class="h2" colspan="${3 + n}">Rate Comparison Statement</td></tr>
+<tr><td colspan="3">Indent No: ${esc(o.indentNo ?? '')}</td><td colspan="${n}" class="r">Date: ${esc(displayDate(o.preparedOn))}</td></tr>
+<tr><td colspan="3">Indent Date: ${o.indentDate ? esc(displayDate(o.indentDate)) : ''}<br>Department: ${esc(o.department ?? '')}</td><td colspan="${n}" class="c">Quotations</td></tr>
+<tr><th style="width:7%">SL.NO</th><th>Item Description</th><th style="width:10%">Qty</th>${group.map((row) => `<th style="width:${Math.round(42 / n)}%" class="party">${esc(row.party)}${row.statusLabel ? `<br><span class="flag">${esc(row.statusLabel)}</span>` : ''}${row.number ? `<br><span class="flag">${esc(row.number)}</span>` : ''}${row.date ? `<br><span class="flag">${esc(displayDate(row.date))}</span>` : ''}</th>`).join('')}</tr>
+</thead><tbody>
+${rowsHtml}
+<tr class="tot"><td></td><td>${o.items.length ? 'As per list attached' : ''}</td><td></td>${group.map((row) => `<td class="r${row === lowest ? ' low' : ''}">${row.amount == null ? '&mdash;' : money(row.amount)}</td>`).join('')}</tr>
+</tbody></table>`;
+  }).join('');
+  const flags = o.rows.flatMap((r) => r.flags.map((f) => `${r.party}: ${f}`));
+  const kind = o.order?.type === 'WO' ? 'Work' : 'Purchase';
   return `<!doctype html><html><head><meta charset="utf-8"><style>${fonts()}
-@page { size: A4; margin: 14mm 12mm 18mm 12mm; }
-body { font-family: 'Noto Sans','Noto Sans Tamil',sans-serif; font-size: 10pt; color: #1c2533; }
-h1 { font-size: 16pt; color: ${th.primary}; margin: 0; } .trust { color: ${th.muted}; font-size: 9pt; }
-.hd { border-bottom: 2.5px solid ${th.primary}; padding-bottom: 6px; margin-bottom: 10px; }
-.title { text-align: center; font-weight: 700; font-size: 13pt; color: ${th.primary}; letter-spacing: 1px; margin: 8px 0; }
-table { width: 100%; border-collapse: collapse; } th { background: ${th.primary}; color: #fff; text-align: left; padding: 5px; font-size: 9pt; }
-td { border-bottom: 1px solid #dfe5ee; padding: 5px; vertical-align: top; } .r { text-align: right; white-space: nowrap; }
-.low td { font-weight: 700; } .flag { color: #a05a00; font-size: 8.6pt; } .meta td { border: none; padding: 1px 4px; } .meta td:first-child { color: ${th.muted}; width: 30%; }
-.note { margin-top: 10px; font-size: 8.6pt; color: ${th.muted}; }
+@page { size: A4; margin: 12mm 10mm 16mm 10mm; }
+body { font-family: 'Noto Sans','Noto Sans Tamil',sans-serif; font-size: 9.6pt; color: #111; }
+table { width: 100%; border-collapse: collapse; }
+table.comparison { table-layout: fixed; margin-bottom: 12px; }
+table.comparison thead { display: table-header-group; }
+table.comparison tr { page-break-inside: avoid; }
+table.comparison .r { white-space: normal; overflow-wrap: anywhere; }
+td, th { border: 1px solid #333; padding: 3px 5px; vertical-align: middle; }
+.h1 { text-align: center; font-weight: 700; font-size: 14pt; }
+.h2 { text-align: center; font-size: 12.5pt; }
+.c { text-align: center; } .r { text-align: right; white-space: nowrap; }
+th { font-weight: 700; text-align: center; background: #fff; }
+.party { font-weight: 700; font-size: 9pt; text-transform: uppercase; overflow-wrap: anywhere; }
+.tot td { font-weight: 700; } .low { text-decoration: underline; }
+.rec { border: 1px solid #333; border-top: none; padding: 6px 8px 10px; }
+.rec p { margin: 4px 0; } .flag { color: #8a4b00; font-size: 8.4pt; margin-top: 6px; }
+.sign { margin-top: 18px; } .sign td { height: 60px; vertical-align: top; text-align: center; width: 33.3%; }
 </style></head><body>
-<div class="hd"><h1>${esc(lh.orgName)}</h1>${lh.trustLine ? `<div class="trust">${esc(lh.trustLine)}</div>` : ''}</div>
-<div class="title">${esc(o.title)}</div>
-<table class="meta">${o.purchase.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}<tr><td>Prepared on</td><td>${esc(displayDate(o.createdAt))}</td></tr></table>
-<br>
-<table><thead><tr><th>#</th><th>Quotation from</th><th>Type</th><th>No. / date as printed</th><th class="r">Amount (₹)</th><th class="r">Above lowest (₹)</th></tr></thead><tbody>
-${o.rows
-  .map(
-    (r, i) => `<tr class="${r.amount === lowest ? 'low' : ''}"><td>${i + 1}</td><td>${esc(r.party)}${r.gstin ? `<div class="flag" style="color:${th.muted}">GSTIN ${esc(r.gstin)}</div>` : ''}${r.flags.map((f) => `<div class="flag">⚠ ${esc(f)}</div>`).join('')}</td><td>${esc(r.source)}</td><td>${esc(r.number ?? '')}${r.date ? `<br>${esc(displayDate(r.date))}` : ''}</td><td class="r">${money(r.amount)}</td><td class="r">${r.amount === lowest ? 'Lowest' : money(r.amount - lowest)}</td></tr>`,
-  )
-  .join('')}
-</tbody></table>
-<div class="note">Amounts are taken from the quotations received and attached to this purchase file. Dates are as printed on each quotation.</div>
+${tables}
+<div class="rec">
+${o.rows.some((row) => row.statusLabel || row.amount == null) ? '<p>Review unchecked amounts before selecting a supplier.</p>' : lowest ? `<p>Recommended to place ${kind} Order on <b>${esc(lowest.party.toUpperCase())}</b> as they have quoted lowest rate.</p>` : ''}
+${o.order ? `<p style="padding-left:60px">${kind.toUpperCase()} Order No: <b>${esc(o.order.number)}</b> Dt: ${esc(displayDate(o.order.date))}</p>` : ''}
+${flags.length ? `<div class="flag">${flags.map((f) => `&#9888; ${esc(f)}`).join('<br>')}</div>` : ''}
+</div>
+<table class="sign"><tr><td>Prepared By:</td><td>Verified By :</td><td>Approved By:</td></tr></table>
 </body></html>`;
 }
 
@@ -307,3 +471,4 @@ ${o.deliverTo ? `<div class="note"><span class="lbl">Delivery to:</span> ${nl(o.
 <div class="sign">For ${esc(lh.orgName)}<br><br><br>Authorised signatory</div>
 </body></html>`;
 }
+

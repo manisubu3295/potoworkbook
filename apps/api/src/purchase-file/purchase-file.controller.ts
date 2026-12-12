@@ -44,11 +44,11 @@ export class PurchaseFileController {
    * The four reports of one purchase in one PDF: internal estimate(s), the bill, the PO/WO and the workbook
    * rows, each with the letterhead and a footer with page numbers.
    */
-  @Get(['orders/:id/reports.pdf', 'purchases/:billId/reports.pdf'])
+  @Get(['orders/:id/reports.pdf', 'purchases/:billId/reports.pdf', 'purchases/:billId/purchase-file.pdf'])
   async reportsPdf(@CurrentUser() u: AuthUser, @Param('id') id: string | undefined, @Param('billId') billId: string | undefined, @Res() res: Response) {
     const o = await this.orderFor(u, id ? 'order' : 'bill', (id ?? billId)!);
-    const f = await this.files.build(o.id, { reports: true });
-    await this.audit.log(u, 'EXPORT', 'Order', o.id, null, { format: 'reports-pdf', sections: f.sections.map((s) => s.title) });
+    const f = await this.files.build(o.id);
+    await this.audit.log(u, 'EXPORT', 'Order', o.id, null, { format: 'purchase-file', sections: f.sections.map((s) => s.title) });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${f.fileName}"`);
     res.send(f.pdf);

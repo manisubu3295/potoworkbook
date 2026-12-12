@@ -192,7 +192,7 @@ export async function purchaseReportsXlsx(prisma: PrismaService, docs: Documents
       COLS,
     );
     itemTable(ws, c);
-    footer(ws, c.terms ?? [], c.notes, c.signatory ?? { label: 'Prepared by' }, lh.orgName);
+    footer(ws, [], c.notes, c.signatory ?? { label: 'Prepared by' }, lh.orgName); // terms are printed on the PO / WO only
   });
 
   // 2. Bill (as checked)
@@ -202,7 +202,7 @@ export async function purchaseReportsXlsx(prisma: PrismaService, docs: Documents
     const ws = book.addWorksheet('Bill');
     sheetSetup(ws, `Bill ${bill.billNo ?? ''} · ${bill.vendorName ?? ''}`, lh.orgName, ITEM_WIDTHS);
     letterhead(ws, lh, COLS);
-    title(ws, 'BILL (AS CHECKED)', COLS, 'Copied from the vendor bill and checked; the original is kept unchanged');
+    title(ws, 'BILL', COLS, '');
     refs(
       ws,
       [['Store', [bill.vendorName, h.vendorAddress].filter(Boolean).join(', ')], ['GSTIN', bill.vendorGstin ?? h.vendorGstin ?? ''], ...(h.vehicleNo ? ([['Vehicle no.', h.vehicleNo]] as [string, string][]) : [])],

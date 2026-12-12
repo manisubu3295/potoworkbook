@@ -39,7 +39,7 @@ self.addEventListener('fetch', (e) => {
 });
 
 self.addEventListener('push', (e) => {
-  const data = e.data ? e.data.json() : { title: 'PO Workbook' };
+  const data = e.data ? e.data.json() : { title: 'Purchase Register' };
   e.waitUntil(self.registration.showNotification(data.title, { body: data.body, data: { link: data.link }, icon: '/icons/icon-192.png' }));
 });
 

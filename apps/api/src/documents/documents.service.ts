@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Entity, Prisma } from '@prisma/client';
-import { computeTotals, draftRef, EntityQuotationContent, OrderContent, Override, toLocalIso } from '@pow/core';
+import { computeTotals, draftRef, EntityQuotationContent, OrderContent, Override, pdfFields, PdfFields, toLocalIso } from '@pow/core';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -124,7 +124,7 @@ export class DocumentsService {
       charges: c.charges ?? [],
       totals,
       amountInWords: c.amountInWords || totals.amountInWords,
-      terms: c.terms ?? [],
+      terms: c.terms?.length ? c.terms : cfg.terms?.length ? cfg.terms : DEFAULT_TEMPLATE_CONFIG.terms,
       notes: c.notes,
       period: c.period,
       signatory: { label: c.signatory?.label || cfg.signatoryLabel, name: c.signatory?.name ?? cfg.signatoryName ?? entity.signatory, designation: c.signatory?.designation, forName: header.orgName },
@@ -133,7 +133,7 @@ export class DocumentsService {
       template: cfg,
     };
     const num = o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : ref;
-    return { html: renderPoClassicHtml({ ...doc, indentNo: c.indentNo, indentDate: c.indentDate ?? null, location: c.siteName || site.name }), fileName: `${o.type}-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `${o.type} ${num}`, paper: cfg.paper };
+    return { html: renderPoClassicHtml({ ...doc, fields: { ...(await this.pdfFields()).order, ...((c as any).print ?? {}) }, indentNo: c.indentNo, indentDate: c.indentDate ?? null, location: c.siteName || site.name }), fileName: `${o.type}-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `${o.type} ${num}`, paper: cfg.paper };
   }
 
   async orderPdf(orderId: string) {
@@ -165,11 +165,11 @@ export class DocumentsService {
       gstin: h?.gstin !== undefined ? h.gstin : baseLh.gstin,
       logoDataUrl: null,
     };
-    const ref = `QT-DRAFT-${String(q.seqId).padStart(4, '0')}`;
+    const ref = `QT-${String(q.seqId).padStart(4, '0')}`;
     const doc: RenderDoc = {
       kind: 'QUOTATION',
       title: c.title || 'QUOTATION',
-      status: q.status === 'ISSUED' ? 'APPROVED' : q.status === 'CANCELLED' ? 'CANCELLED' : 'DRAFT',
+      status: q.status === 'CANCELLED' ? 'CANCELLED' : 'APPROVED',
       number: q.number,
       draftRef: ref,
       docDate: q.docDate,
@@ -196,7 +196,7 @@ export class DocumentsService {
       template: cfg,
     };
     const num = q.number ?? ref;
-    return { html: renderDocumentHtml(doc), fileName: `Quotation-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Quotation ${num} · ${issuer.name}`, paper: cfg.paper };
+    return { html: renderDocumentHtml({ ...doc, fields: (await this.pdfFields()).quotation }), fileName: `Quotation-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Quotation ${num} · ${issuer.name}`, paper: cfg.paper };
   }
 
   async quotationPdf(id: string) {
@@ -204,8 +204,19 @@ export class DocumentsService {
     return { pdf: await this.pdf.render(h.html, { footerLeft: h.footer, paper: h.paper }), fileName: h.fileName };
   }
 
+  /** Settings › PDF fields: which columns and parts each PDF prints. */
+  async pdfFields(): Promise<PdfFields> {
+    const row = await this.prisma.setting.findUnique({ where: { key: 'pdfFields' } });
+    return pdfFields(row?.value);
+  }
+
   async renderPdf(html: string, footerLeft: string, extra: { band?: string; landscape?: boolean; paper?: string } = {}) {
     return this.pdf.render(html, { footerLeft, ...extra });
+  }
+
+  /** Several documents printed one after another on A4, with no blank space between them. */
+  async renderFlow(htmls: string[], footerLeft: string, band?: string) {
+    return this.pdf.renderFlow(htmls, { footerLeft, band });
   }
 
 }

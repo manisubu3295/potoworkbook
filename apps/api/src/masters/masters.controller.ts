@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { DocType, Prisma, ResetPeriod } from '@prisma/client';
 import { checkGstin, normalizeGstin, normalizeSiteCode, validatePattern } from '@pow/core';
@@ -275,6 +275,64 @@ export class MastersController {
     const s = await this.prisma.site.update({ where: { id }, data });
     await this.audit.log(u, 'UPDATE', 'Site', id, old, s);
     return s;
+  }
+
+  @Get('sites/:id/shops')
+  async siteShops(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    const site = await this.prisma.site.findUnique({ where: { id }, select: { districtId: true } });
+    if (!site) throw fail.notFound('Site');
+    assertDistrict(u, site.districtId);
+    const links = await this.prisma.siteVendor.findMany({ where: { siteId: id, vendor: { active: true } }, include: { vendor: { select: { id: true, name: true, address: true, gstin: true } } }, orderBy: { vendor: { name: 'asc' } } });
+    return links.map((link) => link.vendor);
+  }
+
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Post('sites/:id/shops')
+  async addSiteShop(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { vendorId?: string; name?: string; gstin?: string; address?: string; phone?: string }) {
+    const site = await this.prisma.site.findUnique({ where: { id }, select: { districtId: true } });
+    if (!site) throw fail.notFound('Site');
+    assertDistrict(u, site.districtId);
+    let vendor: { id: string; name: string } | null = null;
+    if (typeof body.vendorId === 'string' && body.vendorId) {
+      vendor = await this.prisma.vendor.findFirst({ where: { id: body.vendorId, active: true }, select: { id: true, name: true } });
+      if (!vendor) throw fail.notFound('The shop');
+    } else {
+      const data: any = pick(body, VENDOR_FIELDS as any);
+      cleanVendor(data);
+      data.name = String(data.name ?? '').trim();
+      if (!data.name) throw fail.bad('Enter a shop name.');
+      const duplicate = await this.prisma.vendor.findFirst({ where: { active: true, name: { equals: data.name, mode: 'insensitive' } }, select: { id: true, name: true } });
+      if (duplicate) throw fail.conflict(`${duplicate.name} is already in Vendor Masters. Search for it above and add it to this site.`);
+      if (data.gstin) {
+        const byGstin = await this.prisma.vendor.findUnique({ where: { gstin: data.gstin }, select: { id: true, name: true } });
+        if (byGstin) throw fail.conflict(`That GSTIN belongs to ${byGstin.name}. Search for that shop above and add it to this site.`);
+      }
+      vendor = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.vendor.create({ data });
+        await tx.siteVendor.create({ data: { siteId: id, vendorId: created.id } });
+        await this.audit.log(u, 'CREATE', 'Vendor', created.id, null, created, tx);
+        await this.audit.log(u, 'CREATE', 'SiteShop', id, null, { vendorId: created.id, name: created.name }, tx);
+        return { id: created.id, name: created.name };
+      });
+      return { ok: true, created: true, shop: vendor };
+    }
+    const existing = await this.prisma.siteVendor.findUnique({ where: { siteId_vendorId: { siteId: id, vendorId: vendor.id } } });
+    if (!existing) {
+      await this.prisma.siteVendor.upsert({ where: { siteId_vendorId: { siteId: id, vendorId: vendor.id } }, create: { siteId: id, vendorId: vendor.id }, update: {} });
+      await this.audit.log(u, 'CREATE', 'SiteShop', id, null, { vendorId: vendor.id, name: vendor.name });
+    }
+    return { ok: true };
+  }
+
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Delete('sites/:id/shops/:vendorId')
+  async removeSiteShop(@CurrentUser() u: AuthUser, @Param('id') id: string, @Param('vendorId') vendorId: string) {
+    const site = await this.prisma.site.findUnique({ where: { id }, select: { districtId: true } });
+    if (!site) throw fail.notFound('Site');
+    assertDistrict(u, site.districtId);
+    const removed = await this.prisma.siteVendor.deleteMany({ where: { siteId: id, vendorId } });
+    if (removed.count) await this.audit.log(u, 'DELETE', 'SiteShop', id, { vendorId }, null);
+    return { ok: true };
   }
 
   // ---------- Vendors ----------

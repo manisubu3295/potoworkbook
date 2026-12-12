@@ -147,6 +147,11 @@ export default function PurchasePage() {
         </h2>
         <p className="mt-1 text-sm text-ink-muted">Made from the items on this bill. You can make more than one, each at its own rate.</p>
         <EstimateList estimates={data.estimates} createUrl={`/purchases/${billId}/estimate`} canCreate={editable && can('createDraft')} disabled={notChecked} onCreated={() => mutate()} />
+        {data.comparisonAvailable && (
+          <a href={`/api/purchases/${billId}/comparison.pdf`} target="_blank" rel="noreferrer" className="btn-secondary mt-3">
+            <FileDown className="h-4 w-4" /> Compare quotations (PDF)
+          </a>
+        )}
       </section>
 
       {data.order && (
@@ -155,7 +160,7 @@ export default function PurchasePage() {
             <span className="h-section block">Reports</span>
             <span className="text-sm text-ink-muted">Quotation, bill, {orderWord} and workbook in one file.</span>
           </span>
-          <a href={`/api/purchases/${billId}/reports.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
+          <a href={`/api/purchases/${billId}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
             <FileDown className="h-4 w-4" /> PDF
           </a>
           <a href={`/api/purchases/${billId}/reports.xlsx`} className="btn-secondary min-h-[44px]">
@@ -249,12 +254,12 @@ export default function PurchasePage() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{data.entityQuotation.issuerName}</span>
                     <span className="block text-xs text-ink-muted">
-                      {data.entityQuotation.number ?? 'Draft'} · {fmt(data.entityQuotation.docDate)}
+                      {data.entityQuotation.number ? `${data.entityQuotation.number} · ` : ''}{fmt(data.entityQuotation.docDate)}
                     </span>
                   </span>
                   <span className="text-right">
                     <Money value={data.entityQuotation.grandTotal} className="block text-sm" />
-                    <span className={clsx('chip', data.entityQuotation.status === 'ISSUED' ? 'bg-ok-bg text-ok' : 'bg-navy-50 text-navy-700')}>{data.entityQuotation.status === 'ISSUED' ? 'Issued' : 'Draft'}</span>
+                    <span className={clsx('chip', data.entityQuotation.status === 'ISSUED' ? 'bg-ok-bg text-ok' : 'bg-navy-50 text-navy-700')}>{data.entityQuotation.status === 'ISSUED' ? 'Issued' : 'Not issued'}</span>
                   </span>
                 </Link>
               </li>
@@ -279,11 +284,6 @@ export default function PurchasePage() {
                 ))}
               </ul>
             </>
-          )}
-          {data.comparisonAvailable && (
-            <a href={`/api/purchases/${billId}/comparison.pdf`} target="_blank" rel="noreferrer" className="btn-secondary mt-3 w-full">
-              <FileDown className="h-4 w-4" /> Compare quotations (PDF)
-            </a>
           )}
           <Field label="No quotation? Note why (optional)" className="mt-4">
             <textarea className="input min-h-[56px]" placeholder="Urgent at site, only one shop nearby" value={reason ?? ''} readOnly={!editable} onChange={(e) => setReason(e.target.value)} />

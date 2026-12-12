@@ -84,9 +84,9 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
       <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm text-ink-muted">Quotation from {q.issuer.name}</p>
-          <h1 className="h-page truncate tabular-nums">{q.number ?? 'Draft quotation'}</h1>
+          <h1 className="h-page truncate tabular-nums">{q.number ?? 'Quotation'}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-            <span className={clsx('chip', q.status === 'ISSUED' ? 'bg-ok-bg text-ok' : q.status === 'CANCELLED' ? 'bg-danger-bg text-danger' : 'bg-navy-50 text-navy-700')}>{q.status === 'ISSUED' ? 'Issued' : q.status === 'CANCELLED' ? 'Cancelled' : 'Draft'}</span>
+            <span className={clsx('chip', q.status === 'ISSUED' ? 'bg-ok-bg text-ok' : q.status === 'CANCELLED' ? 'bg-danger-bg text-danger' : 'bg-navy-50 text-navy-700')}>{q.status === 'ISSUED' ? 'Issued' : q.status === 'CANCELLED' ? 'Cancelled' : 'Not issued'}</span>
             <span className="text-ink-muted">{basis}</span>
             {editable && <span className={clsx(save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
           </div>
@@ -259,7 +259,7 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
       <Modal
         open={confirm === 'cancel'}
         onClose={() => setConfirm(null)}
-        title={q.status === 'DRAFT' ? 'Discard this draft?' : 'Cancel this quotation?'}
+        title={q.status === 'DRAFT' ? 'Discard this quotation?' : 'Cancel this quotation?'}
         footer={
           <>
             <Button variant="secondary" onClick={() => setConfirm(null)}>

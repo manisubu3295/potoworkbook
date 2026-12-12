@@ -259,6 +259,7 @@ export class WorkbookController {
       title: 'WORKBOOK REPORT (ITEM REGISTER)',
       meta: [...this.filterText(q, await this.filterNames(q)), ['Prepared on', displayDate(new Date())]],
       rows,
+      fields: (await this.docs.pdfFields()).workbook,
       showSite: !q.siteId,
       groups: [
         { title: 'Totals by site', totals: q.siteId ? [] : bySite },

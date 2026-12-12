@@ -14,10 +14,11 @@ import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { assertDistrict, districtWhere } from '../common/scope';
 import { contentTotals, dec, DocumentsService } from '../documents/documents.service';
-import { sanitizeOrderContent } from '../documents/sanitize';
+import { printChoices, sanitizeOrderContent } from '../documents/sanitize';
 import { NotificationsService } from '../notifications/notifications';
 import { NumberingService } from '../numbering/numbering.service';
 import { sha256, StorageService } from '../storage/storage.service';
+import { DEFAULT_TEMPLATE_CONFIG } from '../templates/default-template';
 import { reverseWorkbook, workbookRows } from './workbook-sync';
 
 const PAGE = 30;
@@ -189,8 +190,10 @@ export class OrdersController {
     // the approver's note when a draft was sent back (until it is sent again)
     const lastTurn = o.status === 'DRAFT' ? await this.prisma.auditLog.findFirst({ where: { entityType: 'Order', entityId: id, action: { in: ['RETURN', 'SUBMIT'] } }, orderBy: { at: 'desc' } }) : null;
     const returnReason = lastTurn?.action === 'RETURN' ? ((lastTurn.newValue as any)?.reason ?? null) : null;
+    const printDefaults = (({ gst, totals }) => ({ gst, totals }))((await this.docs.pdfFields()).order as any);
     return {
       returnReason,
+      printDefaults,
       ...o,
       draftRef: draftRef(o.seqId),
       site,
@@ -267,7 +270,7 @@ export class OrdersController {
       overrides: Object.fromEntries(Object.entries(d.overrides ?? {}).filter(([k]) => !k.startsWith('lines.'))) as any,
       amountInWords: null,
       roundToRupee: d.roundToRupee !== false,
-      terms: tpl.config.terms ?? [],
+      terms: tpl.config.terms?.length ? tpl.config.terms : DEFAULT_TEMPLATE_CONFIG.terms,
       period: null,
       notes: null,
       signatory: { label: tpl.config.signatoryLabel, name: tpl.config.signatoryName ?? entity.signatory, designation: null },
@@ -276,6 +279,8 @@ export class OrdersController {
     const t = contentTotals(content);
     const now = new Date();
     const order = await this.prisma.$transaction(async (tx) => {
+      const orderDate = bill.billDate ? new Date(new Date(bill.billDate).getTime() - 24 * 60 * 60 * 1000) : now;
+      content.indentNo = await this.allocateIndent(tx, bill.entityId, bill.districtId, bill.siteId, orderDate);
       const o = await tx.order.create({
         data: {
           type,
@@ -320,23 +325,26 @@ export class OrdersController {
       vendor: { name: '' },
       lines: [],
       charges: [],
-      terms: tpl.config.terms ?? [],
+      terms: tpl.config.terms?.length ? tpl.config.terms : DEFAULT_TEMPLATE_CONFIG.terms,
       siteName: site.name,
       ...siteAddresses(site, entity),
       signatory: { label: tpl.config.signatoryLabel, name: tpl.config.signatoryName ?? entity.signatory },
       bill: null,
     };
-    const o = await this.prisma.order.create({
-      data: {
-        type,
-        entityId: entity.id,
-        districtId: site.districtId,
-        siteId: site.id,
-        templateVersionId: tpl.versionId,
-        content: content as any,
-        noQuotationReason: body.noQuotationReason?.trim().slice(0, 500) || null,
-        createdById: u.id,
-      },
+    const o = await this.prisma.$transaction(async (tx) => {
+      content.indentNo = await this.allocateIndent(tx, entity.id, site.districtId, site.id, new Date());
+      return tx.order.create({
+        data: {
+          type,
+          entityId: entity.id,
+          districtId: site.districtId,
+          siteId: site.id,
+          templateVersionId: tpl.versionId,
+          content: content as any,
+          noQuotationReason: body.noQuotationReason?.trim().slice(0, 500) || null,
+          createdById: u.id,
+        },
+      });
     });
     await this.audit.log(u, 'CREATE', 'Order', o.id, null, { type, manual: true });
     return { id: o.id, draftRef: draftRef(o.seqId) };
@@ -495,12 +503,17 @@ export class OrdersController {
     return { ok: true, revision: rev };
   }
 
+  private allocateIndent(tx: Prisma.TransactionClient, entityId: string, districtId: string, siteId: string, date: Date) {
+    return this.numbering.allocateIndent(tx, entityId, districtId, siteId, date);
+  }
+
   /** New draft with the same content; real creation date, no bill link, no number. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post(':id/clone')
   async clone(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     const o = await this.load(u, id);
     const c = { ...(o.content as any), bill: null, referenceDate: null };
+    c.indentNo = await this.prisma.$transaction((tx) => this.allocateIndent(tx, o.entityId, o.districtId, o.siteId, new Date()));
     const n = await this.prisma.order.create({
       data: {
         type: o.type,
@@ -527,6 +540,21 @@ export class OrdersController {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:");
     res.send(h.html);
+  }
+
+  /**
+   * What this order's PDF prints (GST lines, totals). Only the printout changes, never an amount, so it
+   * is allowed on approved orders too; every change is in the history.
+   */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Put(':id/print')
+  async setPrint(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { print?: unknown }) {
+    const o = await this.load(u, id);
+    const before = ((o.content as any)?.print ?? null) as { gst?: boolean; totals?: boolean } | null;
+    const print = printChoices({ ...(before ?? {}), ...((body?.print as any) ?? {}) });
+    await this.prisma.order.update({ where: { id }, data: { content: { ...((o.content as any) ?? {}), print } as any } });
+    await this.audit.log(u, 'UPDATE', 'Order', id, { print: before }, { print });
+    return { print };
   }
 
   @Get(':id/pdf')

@@ -108,11 +108,12 @@ describe('numbering', () => {
 
   it('50 parallel allocations give 50 distinct consecutive numbers', async () => {
     const tn = await ctx.prisma.district.findFirstOrThrow({ where: { code: 'TN' } });
+    const site = await ctx.prisma.site.create({ data: { name: `Parallel ${Date.now() % 100000}`, districtId: tn.id } });
     const svc = ctx.app.get(NumberingService);
     const date = new Date();
     const results = await Promise.all(
       Array.from({ length: 50 }, () =>
-        ctx.prisma.$transaction((tx) => svc.allocate(tx, { entityId: tn.entityId, districtId: tn.id, docType: 'PO', date }), {
+        ctx.prisma.$transaction((tx) => svc.allocate(tx, { entityId: tn.entityId, districtId: tn.id, siteId: site.id, docType: 'PO', date }), {
           maxWait: 60_000,
           timeout: 60_000,
         }),
@@ -162,15 +163,27 @@ describe('numbering', () => {
     expect(again.status).toBe(409);
   });
 
-  it('Super Admin can set the next number but not at or below the highest issued', async () => {
+  it('each site has its own PO, WO and indent counts; the next number is set in site settings', async () => {
     const tn = await ctx.prisma.district.findFirstOrThrow({ where: { code: 'TN' } });
-    const low = await ctx.http().put(`/districts/${tn.id}/numbering/PO`).set(auth(ctx.adminToken)).send({ nextValue: 50 });
+    const svc = ctx.app.get(NumberingService);
+    const stamp = Date.now() % 100000;
+    const a = await ctx.prisma.site.create({ data: { name: `Own count A ${stamp}`, districtId: tn.id } });
+    const b = await ctx.prisma.site.create({ data: { name: `Own count B ${stamp}`, districtId: tn.id } });
+    const date = new Date();
+    const run = (siteId: string) => ctx.prisma.$transaction((tx) => svc.allocate(tx, { entityId: tn.entityId, districtId: tn.id, siteId, docType: 'PO', date }));
+    expect((await run(a.id)).seq).toBe(1);
+    expect((await run(a.id)).seq).toBe(2);
+    expect((await run(b.id)).seq).toBe(1);
+    const low = await ctx.http().put(`/sites/${a.id}/numbering`).set(auth(ctx.adminToken)).send({ PO: 2, WO: 5 });
     expect(low.status).toBe(400);
-    expect(low.body.message).toContain('higher than 50');
-    const ok = await ctx.http().put(`/districts/${tn.id}/numbering/PO`).set(auth(ctx.adminToken)).send({ nextValue: 120 });
+    expect(low.body.message).toContain('higher than 2');
+    const ok = await ctx.http().put(`/sites/${a.id}/numbering`).set(auth(ctx.adminToken)).send({ PO: 40, WO: 5, IND: 9 });
     expect(ok.status).toBe(200);
-    const r = await ctx.http().get(`/districts/${tn.id}/numbering`).set(auth(ctx.adminToken));
-    expect(r.body.PO.preview).toMatch(/\/0120$/);
+    expect([ok.body.PO.nextValue, ok.body.WO.nextValue, ok.body.IND.nextValue]).toEqual([40, 5, 9]);
+    expect(ok.body.IND.preview).toMatch(/\/N\/09\/\d{4}-\d\d$/);
+    expect((await run(a.id)).seq).toBe(40);
+    const staff = await makeUser(ctx, 'STAFF', ['TN']);
+    expect((await ctx.http().put(`/sites/${a.id}/numbering`).set(auth(staff.token)).send({ PO: 90 })).status).toBe(403);
   });
 
   it('admin (not super admin) cannot set the next number', async () => {

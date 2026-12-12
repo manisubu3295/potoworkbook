@@ -31,6 +31,10 @@ export interface OrderContent {
   referenceDate?: string | null;
   indentNo?: string | null;
   indentDate?: string | null;
+  /** Purchase indent page: heading (e.g. MATA AMRITANANDAMAYI MATH), institution and department */
+  indentHeading?: string | null;
+  indentInstitution?: string | null;
+  indentDepartment?: string | null;
   siteName?: string | null;
   /** Buyer block, copied from the site setup when the order is made (editable per order) */
   billTo?: { name?: string | null; address?: string | null; gstin?: string | null; sendBillsTo?: string | null } | null;
@@ -47,6 +51,8 @@ export interface OrderContent {
   terms: string[];
   /** WO: period of work, free text */
   period?: string | null;
+  /** This order only: print or leave out GST lines and totals on its PDF (unset = as in Settings › PDF fields) */
+  print?: { gst?: boolean; totals?: boolean } | null;
   notes?: string | null;
   signatory: { label: string; name?: string | null; designation?: string | null };
   /** Bill details as printed on the bill (for the "Bill date" field) */
@@ -70,6 +76,11 @@ export interface EntityQuotationContent {
   header?: EstimateHeader | null;
   /** Recipient block (the entity that will issue the PO/WO); editable text */
   to: { name: string; address?: string | null; gstin?: string | null };
+  sourceShop?: { name: string; address?: string | null } | null;
+  /** GST is omitted from quotation totals and printout unless explicitly included. */
+  includeGst?: boolean;
+  /** Saved selection from the ten reusable quotation designs. */
+  draftLayout?: number;
   subject?: string | null;
   /** Printed date of an internal estimate when moved later than the day it was made (never earlier) */
   estimateDate?: string | null;

@@ -31,8 +31,20 @@ export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null; i
   const indentRef = [d.indentNo ? `Indent No Reference : ${esc(d.indentNo.toUpperCase())}` : '', d.indentDate ? `Indent Date : ${esc(displayDate(d.indentDate))}` : '']
     .filter(Boolean)
     .join(' &nbsp;&nbsp; ');
-  const billTo = box('BILL TO:', [up(d.billTo?.name), up(d.billTo?.address), d.billTo?.gstin ? `GSTIN: ${esc(d.billTo.gstin)}` : null]);
-  const deliver = box('DELIVER TO:', [up(d.deliverTo)]);
+  const F = (k: string) => d.fields?.[k] !== false;
+  const billTo = !F('billTo') ? '' : box('BILL TO:', [up(d.billTo?.name), up(d.billTo?.address), d.billTo?.gstin ? `GSTIN: ${esc(d.billTo.gstin)}` : null]);
+  const deliver = F('deliverTo') ? box('DELIVER TO:', [up(d.deliverTo)]) : '';
+  const nParties = 1 + (billTo ? 1 : 0) + (deliver ? 1 : 0);
+  // item table: S.No, identifier, unit, qty and price can be switched off; description and amount always print
+  const cols = [
+    F('serial') && { th: '<th style="width:6%">SL.NO</th>', td: (_l: any, i: number) => `<td class="c">${i + 1}</td>` },
+    F('itemCode') && { th: '<th style="width:10%">ITEM IDENTIFIER</th>', td: (l: any) => `<td>${esc(l.itemCode ?? '')}</td>` },
+    { th: '<th>ITEM DESCRIPTION / INDENT NUMBER</th>', td: null },
+    F('unit') && { th: '<th style="width:7%">UOM</th>', td: (l: any) => `<td class="c">${esc((l.unit ?? '').toUpperCase())}</td>` },
+    F('qty') && { th: '<th style="width:9%">QTY / SQFT</th>', td: (l: any) => `<td class="r">${qty(l.qty)}</td>` },
+    F('rate') && { th: '<th style="width:11%">UNIT PRICE (Rs.)</th>', td: (l: any) => `<td class="r">${money(l.rate)}</td>` },
+  ].filter(Boolean) as { th: string; td: ((l: any, i: number) => string) | null }[];
+  const nCols = cols.length + 1;
 
   // "With reference to your quotation dt : 03-04-2026, we are pleased to place our order as below."
   // The text and the date are only what the user entered; a date is never filled in automatically.
@@ -46,11 +58,12 @@ export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null; i
   const rows = d.lines
     .map((l, i) => {
       const sub = [l.indentNo ? `Indent: ${esc(l.indentNo)}` : '', l.period ? esc(l.period) : '', l.billRef ? `Bill ${esc(l.billRef)}` : '', l.remarks ? esc(l.remarks) : ''].filter(Boolean).join(' · ');
-      return `<tr><td class="c">${i + 1}</td><td>${esc(l.itemCode ?? '')}</td><td>${nl(l.description.toUpperCase())}${sub ? `<div class="sub">${sub}</div>` : ''}</td><td class="c">${esc((l.unit ?? '').toUpperCase())}</td><td class="r">${qty(l.qty)}</td><td class="r">${money(l.rate)}</td><td class="r">${(l as any).amountOverride ? '&#128274; ' : ''}${money(d.totals.lineAmounts[i])}</td></tr>`;
+      const desc = `<td>${nl(l.description.toUpperCase())}${sub ? `<div class="sub">${sub}</div>` : ''}</td>`;
+      return `<tr>${cols.map((c) => (c.td ? c.td(l, i) : desc)).join('')}<td class="r">${(l as any).amountOverride ? '&#128274; ' : ''}${money(d.totals.lineAmounts[i])}</td></tr>`;
     })
     .join('');
 
-  const sumRow = (k: string, v: string) => `<tr class="sum"><td colspan="5" class="blank"></td><td class="r k">${k}</td><td class="r v">${v}</td></tr>`;
+  const sumRow = (k: string, v: string) => `<tr class="sum">${nCols > 2 ? `<td colspan="${nCols - 2}" class="blank"></td>` : ''}<td class="r k">${k}</td><td class="r v">${v}</td></tr>`;
   const charges = d.charges.map((c) => sumRow(esc(c.label.toUpperCase()) + (c.taxable ? '' : ' (NO GST)'), money(c.amount))).join('');
   const gst = d.totals.taxRows
     .filter((r) => r.cgst || r.sgst || r.igst)
@@ -129,25 +142,25 @@ ${
     ? `<div class="marks">${d.cancelled ? `<span class="mark x">CANCELLED · ${esc(d.cancelled.reason)}</span>` : ''}</div>`
     : ''
 }
-<div class="parties">${to}${billTo}${deliver}</div>
+<div class="parties" style="grid-template-columns:repeat(${nParties},1fr)">${to}${billTo}${deliver}</div>
 ${d.subject ? `<div class="ref"><b>Sub:</b> ${esc(d.subject)}</div>` : ''}
 <div class="ref">${sentence}</div>
 ${d.period ? `<div class="ref"><b>Period:</b> ${esc(d.period)}</div>` : ''}
 <table class="it">
-  <thead><tr><th style="width:6%">SL.NO</th><th style="width:10%">ITEM IDENTIFIER</th><th>ITEM DESCRIPTION / INDENT NUMBER</th><th style="width:7%">UOM</th><th style="width:9%">QTY / SQFT</th><th style="width:11%">UNIT PRICE (Rs.)</th><th style="width:13%">AMOUNT (Rs.)</th></tr></thead>
+  <thead><tr>${cols.map((c) => c.th).join('')}<th style="width:13%">AMOUNT (Rs.)</th></tr></thead>
   <tbody>
     ${rows}
-    ${sumRow('SUB TOTAL', money(d.totals.itemsTotal))}
+    ${F('totals') ? sumRow('SUB TOTAL', money(d.totals.itemsTotal)) : ''}
     ${charges}
-    ${gst}
-    ${d.totals.roundOff ? sumRow('ROUND OFF', money(d.totals.roundOff)) : ''}
-    <tr class="fin"><td colspan="6">FINAL TOTAL Rs. ${esc((d.amountInWords || '').toUpperCase())}</td><td class="r">${money(d.totals.grandTotal)}${d.totals.overridden.includes('grandTotal') ? ' &#128274;' : ''}</td></tr>
+    ${F('gst') ? gst : ''}
+    ${F('totals') && d.totals.roundOff ? sumRow('ROUND OFF', money(d.totals.roundOff)) : ''}
+    ${F('totals') ? `<tr class="fin"><td colspan="${nCols - 1}">FINAL TOTAL Rs.${F('amountInWords') ? ` ${esc((d.amountInWords || '').toUpperCase())}` : ''}</td><td class="r">${money(d.totals.grandTotal)}${d.totals.overridden.includes('grandTotal') ? ' &#128274;' : ''}</td></tr>` : ''}
   </tbody>
 </table>
-<div class="indent">${indentRef}</div>
+${F('indent') ? `<div class="indent">${indentRef}</div>` : ''}
 ${d.notes ? `<div class="ref"><b>Notes:</b> ${nl(d.notes)}</div>` : ''}
-${terms}
-<div class="signs"><div>Prepared by</div><div>Order Placed by</div><div>Approved by</div></div>
+${F('terms') ? terms : ''}
+${F('signatures') ? '<div class="signs"><div>Prepared by</div><div>Order Placed by</div><div>Approved by</div></div>' : ''}
 ${d.footer ? `<div class="foot">${nl(d.footer)}</div>` : ''}
 </div>
 </body></html>`;

@@ -3,12 +3,12 @@ import { createContext, useContext } from 'react';
 
 /** UI labels and help text in English and Tamil. Data (names, items) is shown as entered. */
 const en = {
-  appName: 'PO Workbook',
+  appName: 'Purchase Register',
   home: 'Home',
   bills: 'Bills',
   orders: 'Orders',
   approvals: 'Approvals',
-  workbook: 'Workbook',
+  workbook: 'Purchase Register',
   stock: 'Stock',
   reports: 'Reports',
   settings: 'Settings',
@@ -69,7 +69,7 @@ const ta: Partial<Dict> = {
   bills: 'பில்கள்',
   orders: 'ஆர்டர்கள்',
   approvals: 'ஒப்புதல்கள்',
-  workbook: 'பதிவேடு',
+  workbook: 'கொள்முதல் பதிவேடு',
   stock: 'இருப்பு',
   reports: 'அறிக்கைகள்',
   settings: 'அமைப்புகள்',

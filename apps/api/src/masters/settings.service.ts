@@ -5,6 +5,7 @@ import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { PDF_DOCS, pdfFields } from '@pow/core';
 
 export type ExtractionMode = 'RULES_ONLY' | 'RULES_THEN_AI' | 'AI_ONLY' | 'MANUAL';
 
@@ -73,6 +74,28 @@ export class SettingsController {
   }
 }
 
+@ApiTags('settings')
+@Controller('settings')
+export class PdfFieldsController {
+  constructor(private settings: SettingsService, private audit: AuditService) {}
+
+  /** Which columns and parts each PDF prints, with the list of choices. */
+  @Get('pdf-fields')
+  async get() {
+    return { docs: PDF_DOCS, fields: pdfFields(await this.settings.get<unknown>('pdfFields', {})) };
+  }
+
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Put('pdf-fields')
+  async set(@CurrentUser() u: AuthUser, @Body() body: { fields?: unknown }) {
+    const old = pdfFields(await this.settings.get<unknown>('pdfFields', {}));
+    const next = pdfFields(body?.fields);
+    await this.settings.set('pdfFields', next);
+    await this.audit.log(u, 'UPDATE', 'Setting', 'pdfFields', old, next);
+    return { docs: PDF_DOCS, fields: next };
+  }
+}
+
 @Global()
-@Module({ providers: [SettingsService], controllers: [SettingsController], exports: [SettingsService] })
+@Module({ providers: [SettingsService], controllers: [SettingsController, PdfFieldsController], exports: [SettingsService] })
 export class SettingsModule {}

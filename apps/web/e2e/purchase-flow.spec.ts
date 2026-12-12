@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
+import { toLocalIso } from '@pow/core';
 
 /**
  * The main job, end to end, as office staff do it on a phone or a desktop:
@@ -45,12 +46,18 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   await page.getByRole('dialog').getByRole('button', { name: 'Add site' }).click();
   await page.getByRole('link', { name: new RegExp(siteName) }).click();
   await expect(page.getByText(`Set up ${siteName}`)).toBeVisible();
-  // a site code no other site uses (letters only, 3 long)
-  await page.getByLabel('Site code').fill(Array.from({ length: 3 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join(''));
   await page.getByLabel('Billing name').fill('Amrita Vidyalayam, Arani');
   await page.getByLabel('Billing address').fill('Amrita Vidyalayam\nArani Road, Arani\nTiruvannamalai 632301');
   await page.getByLabel('Site address').fill('New block, Amrita Vidyalayam campus, Arani 632301');
   await page.getByRole('button', { name: 'Save and open the site' }).click();
+  const today = toLocalIso(new Date());
+  const [year, month] = today.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  await expect(page.getByLabel('Bills from date')).toHaveValue(`${today.slice(0, 7)}-01`);
+  await expect(page.getByLabel('Bills to date')).toHaveValue(`${today.slice(0, 7)}-${String(lastDay).padStart(2, '0')}`);
+  await page.getByRole('button', { name: 'Clear dates' }).click();
+  await expect(page.getByLabel('Bills from date')).toHaveValue('');
+  await expect(page.getByLabel('Bills to date')).toHaveValue('');
 
   // 3. upload the bill; it is read in the background (PO or WO is chosen on the bill)
   await page.getByRole('link', { name: /Upload bill/ }).click();
@@ -73,13 +80,15 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
 
   // 5. internal estimate from the bill's items, then the PO
   await expect(page.getByRole('heading', { name: 'Quotation' })).toBeVisible();
+  await expect(page.getByLabel('Percentage added to the bill rate')).toHaveCount(0);
   await page.getByRole('radio', { name: /Purchase Order/ }).click();
   await expect(page.getByRole('radio', { name: /Purchase Order/ })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByRole('button', { name: 'Create purchase order' })).toBeDisabled();
   await page.getByRole('button', { name: 'Make quotation' }).click();
   await page.waitForURL(/\/estimates\/[^/]+$/);
-  await expect(page.getByText(/AVTM\/EST\/[\d-]+\/[\d-]+/).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: /\/\d{8}\/QT\d+/ })).toBeVisible();
   await page.getByRole('link', { name: 'Done' }).click();
+  await expect(page.getByRole('button', { name: 'Shop', exact: true })).toBeVisible();
   await expect(page.getByText('Ready for the purchase order')).toBeVisible();
   await page.getByRole('button', { name: 'Create purchase order' }).click();
   await page.waitForURL(/\/orders\/[^/]+$/);
@@ -94,7 +103,7 @@ test('scan to approved PO, workbook and purchase file', async ({ page }, info) =
   await page.getByRole('button', { name: 'Send for approval' }).click();
   await page.getByRole('button', { name: 'Approve' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
-  const heading = page.locator('h1').filter({ hasText: /AV\/[A-Z]{2,3}\/\d+/ });
+  const heading = page.locator('h1').filter({ hasText: /AV\/[A-Z]{2}\/\d+\/\d\d-\d\d/ });
   await expect(heading).toBeVisible();
   const number = (await heading.innerText()).trim();
   info.annotations.push({ type: 'order', description: number });

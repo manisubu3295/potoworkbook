@@ -102,7 +102,7 @@ function Workbook() {
     <div className="mx-auto max-w-6xl pb-24">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="h-page">Workbook</h1>
+          <h1 className="h-page">Purchase Register</h1>
           <p className="text-sm text-ink-muted">Every item from approved orders.</p>
         </div>
         <details className="relative">
@@ -208,7 +208,7 @@ function Workbook() {
         ].map(([k, v]) => (
           <div key={k as string} className="card px-2 py-3">
             <p className="text-xs text-ink-muted">{k}</p>
-            <p className="text-base font-semibold tabular-nums sm:text-lg">{v == null ? '—' : inr(v as number)}</p>
+            <p className="whitespace-nowrap text-[13px] font-semibold tabular-nums min-[400px]:text-base sm:text-lg">{v == null ? "—" : inr(v as number)}</p>
           </div>
         ))}
       </div>

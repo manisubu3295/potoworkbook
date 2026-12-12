@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, FileDown, FileSpreadsheet, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import useSWR from 'swr';
@@ -30,6 +30,28 @@ interface Page {
 
 const fmt = (d: string) => displayDate(d);
 
+const menuItem = 'flex min-h-[44px] items-center gap-2 px-4 text-sm hover:bg-navy-50';
+
+/** The downloads of one order: the reports (quotation, bill, order, workbook) as PDF or Excel, and the full file. */
+function RowDownloads({ o }: { o: OrderRow }) {
+  return (
+    <details className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+      <summary className="grid h-11 w-11 cursor-pointer list-none place-items-center rounded-lg text-navy-700 hover:bg-navy-50" aria-label={`Download the reports of ${o.number ?? o.draftRef}`}>
+        <Download className="h-5 w-5" />
+      </summary>
+      <div className="absolute right-0 z-20 mt-1 w-64 overflow-hidden rounded-xl border border-line bg-white shadow-lift">
+        <p className="px-4 pt-3 text-xs text-ink-muted">Quotation, bill, {o.type === 'WO' ? 'work order' : 'purchase order'} and workbook</p>
+        <a href={`/api/orders/${o.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className={menuItem}>
+          <FileDown className="h-4 w-4" /> PDF
+        </a>
+        <a href={`/api/orders/${o.id}/reports.xlsx`} className={menuItem}>
+          <FileSpreadsheet className="h-4 w-4" /> Excel
+        </a>
+      </div>
+    </details>
+  );
+}
+
 /** Searchable, paged list of orders; used by Orders (S9) and Approvals (S10). */
 export function OrderList({ base, empty }: { base: Record<string, string>; empty: { title: string; body: string } }) {
   const [q, setQ] = useState('');
@@ -45,8 +67,31 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
   const params = new URLSearchParams({ ...base, ...(type ? { type } : {}), ...(debounced ? { q: debounced } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page: String(page) });
   const { data, isLoading } = useSWR<Page>(`/orders?${params}`, fetcher, { keepPreviousData: true, refreshInterval: 30_000 });
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const all = new URLSearchParams({
+    ...(base.fy ? { fy: base.fy } : {}),
+    ...(base.status === 'APPROVED' ? { status: 'APPROVED' } : {}),
+    ...(type ? { type } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+  });
   return (
     <div className="space-y-3">
+      {!!data?.total && (!base.status || base.status === 'APPROVED') && (
+        <details className="relative w-fit">
+          <summary className="btn-secondary min-h-[44px] cursor-pointer list-none">
+            <Download className="h-4 w-4" /> Download all reports
+          </summary>
+          <div className="absolute left-0 z-20 mt-1 w-72 overflow-hidden rounded-xl border border-line bg-white shadow-lift">
+            <p className="px-4 pt-3 text-xs text-ink-muted">Every order in this list (not cancelled), each with its quotation, bill and workbook. Up to 100 orders.</p>
+            <a href={`/api/purchase-files/export.pdf?${all}`} target="_blank" rel="noreferrer" className={menuItem}>
+              <FileDown className="h-4 w-4" /> PDF
+            </a>
+            <a href={`/api/purchase-files/export.xlsx?${all}`} className={menuItem}>
+              <FileSpreadsheet className="h-4 w-4" /> Excel
+            </a>
+          </div>
+        </details>
+      )}
       <div className="flex flex-wrap gap-2">
         <label className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" />
@@ -63,17 +108,17 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2 text-sm">
-          <label className="flex items-center gap-1.5">
+        <div className="grid w-full grid-cols-2 items-center gap-2 text-sm sm:flex sm:w-auto">
+          <label className="flex min-w-0 items-center gap-1.5">
             <span className="text-ink-muted">From</span>
-            <input type="date" className="input w-auto" value={from} max={to || undefined} onChange={(e) => (setFrom(e.target.value), setPage(1))} aria-label="Orders from date" />
+            <input type="date" className="input w-full min-w-0 sm:w-auto" value={from} max={to || undefined} onChange={(e) => (setFrom(e.target.value), setPage(1))} aria-label="Orders from date" />
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex min-w-0 items-center gap-1.5">
             <span className="text-ink-muted">To</span>
-            <input type="date" className="input w-auto" value={to} min={from || undefined} onChange={(e) => (setTo(e.target.value), setPage(1))} aria-label="Orders to date" />
+            <input type="date" className="input w-full min-w-0 sm:w-auto" value={to} min={from || undefined} onChange={(e) => (setTo(e.target.value), setPage(1))} aria-label="Orders to date" />
           </label>
           {(from || to) && (
-            <button className="min-h-[36px] rounded-md px-2 text-navy-700 hover:underline" onClick={() => (setFrom(''), setTo(''), setPage(1))}>
+            <button className="col-span-2 min-h-[36px] justify-self-start rounded-md px-2 text-navy-700 hover:underline" onClick={() => (setFrom(''), setTo(''), setPage(1))}>
               Clear dates
             </button>
           )}
@@ -86,20 +131,22 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
       ) : (
         <ul className="card divide-y divide-line">
           {data.rows.map((o) => (
-            <li key={o.id}>
-              <Link href={`/orders/${o.id}`} className="flex min-h-[68px] items-center gap-3 px-4 py-2.5 hover:bg-navy-50/50">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-navy-50 text-xs font-bold text-navy-700">{o.type}</span>
+            <li key={o.id} className="flex items-center pr-2">
+              <Link href={`/orders/${o.id}`} className="flex min-h-[68px] min-w-0 flex-1 items-center gap-3 px-4 py-2.5 hover:bg-navy-50/50">
+                <span className="hidden h-9 w-9 shrink-0 place-items-center rounded-lg bg-navy-50 text-xs font-bold text-navy-700 sm:grid">{o.type}</span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium tabular-nums">{o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : o.draftRef}</p>
+                  <p className="whitespace-nowrap font-medium tabular-nums [@media(max-width:380px)]:text-[14px]">{o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : o.draftRef}</p>
                   <p className="truncate text-xs text-ink-muted">
+                    <span className="font-semibold text-navy-700 sm:hidden">{o.type} · </span>
                     {o.vendorName || 'Shop not filled in'} · {o.site} · {fmt(o.docDate)}
                   </p>
                 </div>
-                <div className="flex flex-col items-end gap-1">
+                <div className="flex shrink-0 flex-col items-end gap-1">
                   <Money value={o.grandTotal} className="text-sm" />
                   <StatusBadge status={o.status} />
                 </div>
               </Link>
+              <RowDownloads o={o} />
             </li>
           ))}
         </ul>

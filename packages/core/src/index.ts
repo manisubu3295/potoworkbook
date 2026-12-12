@@ -10,3 +10,4 @@ export * from './evaluate';
 export * from './districts';
 export * from './documents';
 export * from './merge';
+export * from './pdf-fields';

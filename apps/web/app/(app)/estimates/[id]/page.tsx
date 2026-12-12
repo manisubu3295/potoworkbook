@@ -12,7 +12,7 @@ import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
 import { DocEditor, totalsOf } from '@/components/doc/DocEditor';
 import { inr } from '@/components/review/model';
-import { Button, EmptyState, Field, Skeleton } from '@/components/ui';
+import { Button, EmptyState, Field, SearchSelect, Skeleton } from '@/components/ui';
 
 interface EstimateResponse {
   id: string;
@@ -24,6 +24,8 @@ interface EstimateResponse {
   order: { id: string; type: 'PO' | 'WO'; status: string; number: string | null; revision: number } | null;
   billId: string | null;
   defaultHeader: EstimateHeader | null;
+  defaultRecipient: { name: string; address: string | null } | null;
+  shops: { name: string; address: string | null }[];
 }
 
 export default function EstimatePage() {
@@ -38,12 +40,13 @@ export default function EstimatePage() {
 function EstimateEditor({ e }: { e: EstimateResponse }) {
   const toast = useToast();
   const { me } = useSession();
-  const [c, setC0] = useState<EntityQuotationContent>(e.content);
+  const [c, setC0] = useState<EntityQuotationContent>(() => ({ ...e.content, sourceShop: e.shops?.find((shop) => shop.name.toLocaleLowerCase() === e.content.sourceShop?.name?.toLocaleLowerCase()) ?? null }));
   const [view, setView] = useState<'edit' | 'preview'>(e.editable ? 'edit' : 'preview');
   const [previewKey, setPreviewKey] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveHeaderAsDefault, setSaveHeaderAsDefault] = useState(false);
   const setC = (patch: Partial<EntityQuotationContent>) => {
     setDirty(true);
     setSaveError(null);
@@ -55,8 +58,10 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
     setSaving(true);
     setSaveError(null);
     try {
-      await api(`/estimates/${e.id}`, { method: 'PUT', json: { content: c } });
+      const content = saveHeaderAsDefault ? { ...c, header: c.header ?? e.defaultHeader } : c;
+      await api(`/estimates/${e.id}`, { method: 'PUT', json: { content, saveHeaderAsDefault } });
       setDirty(false);
+      setSaveHeaderAsDefault(false);
       setPreviewKey((key) => key + 1);
       toast.ok('Quotation saved');
     } catch (error: any) {
@@ -66,7 +71,11 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
     }
   };
   const madeIso = toLocalIso(new Date(e.createdAt));
-  const totals = totalsOf(c as any);
+  const totals = totalsOf((c.includeGst === true ? c : {
+    ...c,
+    lines: (c.lines ?? []).map((line) => ({ ...line, gstRate: null })),
+    charges: (c.charges ?? []).map((charge) => ({ ...charge, taxable: false })),
+  }) as any);
   const orderNo = e.order ? (e.order.number ? `${e.order.number}${e.order.revision ? `-R${e.order.revision}` : ''}` : `the ${e.order.type} draft`) : 'the purchase';
   const back = e.order ? `/orders/${e.order.id}` : `/purchases/${e.billId}`;
 
@@ -108,20 +117,33 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
         </div>
       ) : (
         <div className="mt-4 space-y-5">
-          <HeaderCard e={e} c={c} setC={setC} editable={editable} madeIso={madeIso} />
+          <HeaderCard e={e} c={c} setC={setC} editable={editable} madeIso={madeIso} canSaveDefault={me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN'} saveHeaderAsDefault={saveHeaderAsDefault} onSaveDefaultChange={(checked) => { setSaveHeaderAsDefault(checked); setDirty(true); }} />
           <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Quotation details">
-            <Field label="For" help="Usually the site">
-              <input className="input" value={c.to?.name ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, name: ev.target.value } })} />
-            </Field>
-            <Field label="Site name on the document">
-              <input className="input" value={c.siteName ?? ''} readOnly={!editable} onChange={(ev) => setC({ siteName: ev.target.value || null })} />
+            <Field label="Shop name">
+              <SearchSelect ariaLabel="Shop name" value={e.shops?.find((shop) => shop.name.toLocaleLowerCase() === c.sourceShop?.name?.toLocaleLowerCase())?.name} options={(e.shops ?? []).map((shop) => ({ value: shop.name, label: shop.name, hint: shop.address ?? undefined }))} disabled={!editable} placeholder="Select a shop from this site’s master" onChange={(name) => { const shop = e.shops.find((item) => item.name === name); if (shop) setC({ sourceShop: shop }); }} />
             </Field>
             <Field label="Subject" className="sm:col-span-2">
               <input className="input" value={c.subject ?? ''} readOnly={!editable} onChange={(ev) => setC({ subject: ev.target.value || null })} />
             </Field>
-            <Field label="Address under “For”" className="sm:col-span-2">
-              <textarea className="input min-h-[56px]" value={c.to?.address ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, address: ev.target.value || null } })} />
+            <div className="sm:col-span-2">
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-3">
+                <input type="checkbox" className="mt-1" checked={c.includeGst === true} disabled={!editable} onChange={(ev) => setC({ includeGst: ev.target.checked })} />
+                <span>
+                  <span className="block text-sm font-medium">Include GST in quotation</span>
+                  <span className="mt-0.5 block text-xs text-ink-muted">Off by default. When enabled, GST rates and tax breakdown are included in the printed quotation and total.</span>
+                </span>
+              </label>
+            </div>
+            <Field label="Shop address" className="sm:col-span-2">
+              <textarea className="input min-h-[56px]" value={c.sourceShop?.address ?? ''} readOnly={!editable} onChange={(ev) => setC({ sourceShop: { ...c.sourceShop, name: c.sourceShop?.name ?? '', address: ev.target.value || null } })} />
             </Field>
+            <Field label="For" className="sm:col-span-2">
+              <input className="input" value={c.to?.name ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, name: ev.target.value } })} />
+            </Field>
+            <Field label="For address" className="sm:col-span-2">
+              <textarea className="input min-h-[80px]" value={c.to?.address ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, address: ev.target.value || null } })} />
+            </Field>
+            {editable && e.defaultRecipient && <Button variant="secondary" onClick={() => setC({ to: { ...c.to, ...e.defaultRecipient! } })}>Use site address</Button>}
             <Field label="Reference" help="Optional, for example: As per site requirement / indent no. 12">
               <input className="input" value={c.referenceText ?? ''} readOnly={!editable} onChange={(ev) => setC({ referenceText: ev.target.value || null })} />
             </Field>
@@ -178,7 +200,7 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2">
           <div className="mr-auto">
             <p className="text-xs text-ink-muted">
-              Taxable {inr(totals.taxable)} · GST {inr(totals.totalTax)}
+              Taxable {inr(totals.taxable)} {c.includeGst === true ? `· GST ${inr(totals.totalTax)}` : '· GST excluded'}
             </p>
             <p className="text-lg font-semibold tabular-nums">{inr(totals.grandTotal)}</p>
           </div>
@@ -206,10 +228,13 @@ const HEADER_FIELDS: { key: keyof EstimateHeader; label: string; help?: string; 
 ];
 
 /** The quotation header: every line is editable, with no logo. */
-function HeaderCard({ e, c, setC, editable, madeIso }: { e: EstimateResponse; c: EntityQuotationContent; setC: (p: Partial<EntityQuotationContent>) => void; editable: boolean; madeIso: string }) {
-  const toast = useToast();
-  const h: EstimateHeader = c.header ?? e.defaultHeader ?? { orgName: '' };
-  const set = (k: keyof EstimateHeader, v: string) => setC({ header: { ...h, [k]: v || (k === 'orgName' ? '' : null) } });
+function HeaderCard({ e, c, setC, editable, madeIso, canSaveDefault, saveHeaderAsDefault, onSaveDefaultChange }: { e: EstimateResponse; c: EntityQuotationContent; setC: (p: Partial<EntityQuotationContent>) => void; editable: boolean; madeIso: string; canSaveDefault: boolean; saveHeaderAsDefault: boolean; onSaveDefaultChange: (checked: boolean) => void }) {
+  const shop = c.sourceShop?.name?.trim() ? c.sourceShop : null;
+  const h: EstimateHeader = shop ? { orgName: shop.name, address: shop.address } : c.header ?? e.defaultHeader ?? { orgName: '' };
+  const set = (k: keyof EstimateHeader, v: string) => {
+    if (shop && (k === 'orgName' || k === 'address')) setC({ sourceShop: { ...shop, [k === 'orgName' ? 'name' : 'address']: v } });
+    else setC({ header: { ...h, [k]: v || (k === 'orgName' ? '' : null) } });
+  };
   return (
     <section className="card p-4" aria-label="Header">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -222,7 +247,7 @@ function HeaderCard({ e, c, setC, editable, madeIso }: { e: EstimateResponse; c:
         <Field label="Quotation date">
           <input className="input" type="date" value={c.estimateDate ?? madeIso} readOnly={!editable} onChange={(ev) => setC({ estimateDate: ev.target.value && ev.target.value !== madeIso ? ev.target.value : null })} />
         </Field>
-        {HEADER_FIELDS.map((f) => (
+        {HEADER_FIELDS.filter((f) => !shop || f.key === 'orgName' || f.key === 'address').map((f) => (
           <Field key={f.key} label={f.label} help={f.help} className={f.wide ? 'sm:col-span-3' : undefined}>
             {f.multi ? (
               <textarea className="input min-h-[56px]" value={h[f.key] ?? ''} readOnly={!editable} onChange={(ev) => set(f.key, ev.target.value)} />
@@ -232,6 +257,12 @@ function HeaderCard({ e, c, setC, editable, madeIso }: { e: EstimateResponse; c:
           </Field>
         ))}
       </div>
+      {editable && canSaveDefault && !shop && (
+        <label className="mt-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={saveHeaderAsDefault} onChange={(event) => onSaveDefaultChange(event.target.checked)} />
+          Use this header for new quotations at this site
+        </label>
+      )}
     </section>
   );
 }

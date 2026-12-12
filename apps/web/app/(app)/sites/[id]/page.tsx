@@ -1,11 +1,11 @@
 'use client';
 import clsx from 'clsx';
-import { CalendarRange, ChevronLeft, ChevronRight, FileDown, FilePlus2, FileSpreadsheet, Loader2, MapPin, Pencil, Upload } from 'lucide-react';
+import { CalendarRange, ChevronLeft, ChevronRight, FileDown, FilePlus2, FileSpreadsheet, Loader2, MapPin, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import useSWR from 'swr';
-import { displayDate } from '@pow/core';
+import { displayDate, toLocalIso } from '@pow/core';
 import { api, fetcher } from '@/lib/api';
 import { useFy } from '@/lib/fy';
 import { useSession } from '@/lib/session';
@@ -81,7 +81,17 @@ function SiteWorkspace() {
   const { can, rememberPrefs } = useSession();
   const toast = useToast();
   const [editing, setEditing] = useState(sp.get('edit') === '1');
-  const { data, error, isLoading, mutate } = useSWR<Workspace>(`/workspace/sites/${id}${fy ? `?fy=${fy}` : ''}`, fetcher, {
+  const [month] = useState(() => {
+    const today = toLocalIso(new Date());
+    const [year, monthNumber] = today.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+    return { from: `${today.slice(0, 7)}-01`, to: `${today.slice(0, 7)}-${String(lastDay).padStart(2, '0')}` };
+  });
+  const [from, setFrom] = useState(month.from);
+  const [to, setTo] = useState(month.to);
+  const q = new URLSearchParams({ ...(fy ? { fy } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString();
+  const { data, error, isLoading, mutate } = useSWR<Workspace>(`/workspace/sites/${id}${q ? `?${q}` : ''}`, fetcher, {
+    keepPreviousData: true,
     refreshInterval: (d) => (d?.pendingFiles.length || d?.purchases.some((p) => p.status === 'EXTRACTING') ? 4000 : 0),
   });
 
@@ -109,6 +119,8 @@ function SiteWorkspace() {
         site={s}
         first={!s.setupDone}
         canEdit={can('upload')}
+        canNumbers={can('approve')}
+        fy={fy}
         onCancel={s.setupDone ? () => setEditing(false) : undefined}
         onSaved={() => {
           mutate();
@@ -127,9 +139,7 @@ function SiteWorkspace() {
         </Link>
         <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="h-page truncate">
-              {s.name} {s.code && <span className="chip ml-1 align-middle bg-navy-50 text-navy-700">{s.code}</span>}
-            </h1>
+            <h1 className="h-page truncate">{s.name}</h1>
             <p className="flex items-center gap-1 text-sm text-ink-muted">
               <MapPin className="h-3.5 w-3.5" /> {s.district.name}
               {fy && (
@@ -142,17 +152,6 @@ function SiteWorkspace() {
           </div>
         </div>
       </div>
-
-      {!s.code && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-attention-ring bg-attention-bg px-4 py-3 text-sm">
-          <span className="min-w-0 flex-1">Add a site code (e.g. KK). Orders are numbered with it: AV/KK/01.</span>
-          {can('upload') && (
-            <Button variant="secondary" className="min-h-[40px]" onClick={() => setEditing(true)}>
-              Add code
-            </Button>
-          )}
-        </div>
-      )}
 
       <details className="card group p-4">
         <summary className="flex min-h-[32px] cursor-pointer list-none items-center justify-between gap-2 text-sm">
@@ -188,6 +187,8 @@ function SiteWorkspace() {
         )}
       </details>
 
+      <SiteShopMaster siteId={s.id} siteName={s.name} districtName={s.district.name} canEdit={can('upload')} />
+
       {can('upload') && (
         <div className="space-y-2">
           <Link href={`/scan?siteId=${s.id}`} className="flex min-h-[64px] items-center gap-3 rounded-2xl bg-navy-800 px-5 text-white shadow-lift transition hover:bg-navy-900">
@@ -198,13 +199,14 @@ function SiteWorkspace() {
             </span>
             <ChevronRight className="h-5 w-5 opacity-70" />
           </Link>
-          <div className="flex flex-wrap gap-2 text-sm">
-            <span className="self-center text-ink-muted">No bill?</span>
-            <Button variant="ghost" className="min-h-[40px]" onClick={() => withoutBill('PO')}>
-              <FilePlus2 className="h-4 w-4" /> Purchase Order
+          <div className="flex items-center gap-1 text-sm">
+            <span className="shrink-0 pr-1 text-ink-muted">No bill? Make a</span>
+            <Button variant="ghost" className="min-h-[40px] px-2.5" onClick={() => withoutBill('PO')}>
+              <FilePlus2 className="h-4 w-4" /> PO
             </Button>
-            <Button variant="ghost" className="min-h-[40px]" onClick={() => withoutBill('WO')}>
-              <FilePlus2 className="h-4 w-4" /> Work Order
+            <span className="text-ink-faint">or</span>
+            <Button variant="ghost" className="min-h-[40px] px-2.5" onClick={() => withoutBill('WO')}>
+              <FilePlus2 className="h-4 w-4" /> WO
             </Button>
           </div>
         </div>
@@ -229,17 +231,40 @@ function SiteWorkspace() {
           </h2>
           {list.some((p) => p.order) || data.manualOrders.length ? (
             <span className="flex gap-1">
-              <a href={`/api/purchase-files/export.xlsx?siteId=${s.id}${fy ? `&fy=${fy}` : ''}`} className="btn-ghost min-h-[40px] text-sm">
+              <a href={`/api/purchase-files/export.xlsx?siteId=${s.id}${fy ? `&fy=${fy}` : ''}${from ? `&from=${from}` : ''}${to ? `&to=${to}` : ''}`} className="btn-ghost min-h-[40px] text-sm">
                 <FileSpreadsheet className="h-4 w-4" /> Excel
               </a>
-              <a href={`/api/purchase-files/export.pdf?siteId=${s.id}${fy ? `&fy=${fy}` : ''}`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[40px] text-sm">
+              <a href={`/api/purchase-files/export.pdf?siteId=${s.id}${fy ? `&fy=${fy}` : ''}${from ? `&from=${from}` : ''}${to ? `&to=${to}` : ''}`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[40px] text-sm">
                 <FileDown className="h-4 w-4" /> PDF
+              </a>
+              <a href={`/api/stock/details.xlsx?siteId=${s.id}${from ? `&from=${from}` : ""}${to ? `&to=${to}` : ""}`} className="btn-ghost min-h-[40px] text-sm" title="Every item bought at this site, for the dates chosen">
+                <FileSpreadsheet className="h-4 w-4" /> Stock details
               </a>
             </span>
           ) : null}
         </div>
+        <div className="mb-3 grid grid-cols-2 items-center gap-2 text-sm sm:flex sm:flex-wrap">
+          <label className="flex min-w-0 items-center gap-1.5">
+            <span className="text-ink-muted">From</span>
+            <input type="date" className="input w-full min-w-0 sm:w-auto" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="Bills from date" />
+          </label>
+          <label className="flex min-w-0 items-center gap-1.5">
+            <span className="text-ink-muted">To</span>
+            <input type="date" className="input w-full min-w-0 sm:w-auto" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="Bills to date" />
+          </label>
+          {(from || to) && (
+            <button className="col-span-2 min-h-[40px] justify-self-start rounded-md px-2 text-navy-700 hover:underline" onClick={() => (setFrom(''), setTo(''))}>
+              Clear dates
+            </button>
+          )}
+          <span className="col-span-2 text-xs text-ink-muted sm:ml-auto">In order of PO number; bills without an order come after.</span>
+        </div>
         {!list.length && !data.manualOrders.length ? (
-          <EmptyState title="No bills yet" body={`Upload the first bill for ${s.name}. Open it, choose Purchase Order or Work Order, check the items, then make the order.`} />
+          from || to ? (
+            <EmptyState title="No bills in these dates" body="Pick other dates, or clear them to see every bill." />
+          ) : (
+            <EmptyState title="No bills yet" body={`Upload the first bill for ${s.name}. Open it, choose Purchase Order or Work Order, check the items, then make the order.`} />
+          )
         ) : (
           <ul className="card divide-y divide-line">
             {list.map((p) => {
@@ -295,8 +320,122 @@ function SiteWorkspace() {
   );
 }
 
-function SiteSetup({ site, first, canEdit, onSaved, onCancel }: { site: SiteInfo; first: boolean; canEdit: boolean; onSaved: () => void; onCancel?: () => void }) {
+function SiteShopMaster({ siteId, siteName, districtName, canEdit }: { siteId: string; siteName: string; districtName: string; canEdit: boolean }) {
   const toast = useToast();
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newShop, setNewShop] = useState({ name: '', address: '', gstin: '', phone: '' });
+  const { data: shops, error, mutate } = useSWR<{ id: string; name: string; address: string | null; gstin: string | null }[]>(`/sites/${siteId}/shops`, fetcher);
+  const { data: vendors } = useSWR<{ id: string; name: string; address: string | null; gstin: string | null }[]>(canEdit ? `/vendors?q=${encodeURIComponent(query.trim())}` : null, fetcher);
+  const available = (vendors ?? []).filter((vendor) => !shops?.some((shop) => shop.id === vendor.id)).slice(0, 10);
+
+  const change = async (vendorId: string, remove: boolean) => {
+    setBusy(vendorId);
+    try {
+      await api(remove ? `/sites/${siteId}/shops/${vendorId}` : `/sites/${siteId}/shops`, remove ? { method: 'DELETE' } : { method: 'POST', json: { vendorId } });
+      await mutate();
+      toast.ok(remove ? 'Shop removed from site' : 'Shop added to site');
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const createShop = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!newShop.name.trim()) return;
+    setBusy('create');
+    try {
+      await api(`/sites/${siteId}/shops`, { method: 'POST', json: { name: newShop.name.trim(), address: newShop.address || undefined, gstin: newShop.gstin || undefined, phone: newShop.phone || undefined } });
+      await mutate();
+      setNewShop({ name: '', address: '', gstin: '', phone: '' });
+      setCreateOpen(false);
+      toast.ok(`Shop added to ${siteName}`);
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <details className="card group p-4">
+      <summary className="flex min-h-[32px] cursor-pointer list-none items-center justify-between gap-2 text-sm">
+        <span className="font-semibold">Shop master for {siteName} {shops ? `(${shops.length})` : ''}</span>
+        <ChevronRight className="h-4 w-4 transition group-open:rotate-90" />
+      </summary>
+      {error ? <p className="mt-3 text-sm text-danger">Could not load site shops.</p> : !shops ? <Skeleton className="mt-3 h-12" /> : (
+        <ul className="mt-3 divide-y divide-line">
+          {shops.map((shop) => (
+            <li key={shop.id} className="flex items-center gap-3 py-2">
+              <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{shop.name}</span>{shop.address && <span className="block whitespace-pre-line text-xs text-ink-muted">{shop.address}</span>}</span>
+              {canEdit && <button type="button" className="btn-ghost min-h-[40px] min-w-[40px]" aria-label={`Remove ${shop.name} from site`} title="Remove from site" disabled={!!busy} onClick={() => change(shop.id, true)}><Trash2 className="h-4 w-4" /></button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-3 text-xs text-ink-muted">Only shops assigned here appear in quotations for {siteName}, {districtName}.</p>
+      {canEdit && (
+        <div className="mt-3 space-y-2">
+          <label className="label" htmlFor="site-shop-search">Add an existing shop from Vendor Masters</label>
+          <input id="site-shop-search" className="input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Shop name or GSTIN" />
+          <ul className="divide-y divide-line">
+            {available.map((vendor) => (
+              <li key={vendor.id} className="flex items-center gap-3 py-2">
+                <span className="min-w-0 flex-1"><span className="block text-sm">{vendor.name}</span>{vendor.address && <span className="block text-xs text-ink-muted">{vendor.address}</span>}</span>
+                <Button variant="ghost" className="min-h-[40px]" loading={busy === vendor.id} disabled={!!busy} onClick={() => change(vendor.id, false)}><Plus className="h-4 w-4" /> Add</Button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn-secondary mt-2 min-h-[40px]" onClick={() => setCreateOpen((open) => !open)}>
+            <Plus className="h-4 w-4" /> Create a new shop for {siteName}
+          </button>
+          {createOpen && (
+            <form onSubmit={createShop} className="mt-2 grid gap-3 rounded-lg border border-line bg-navy-50/40 p-3 sm:grid-cols-2">
+              <p className="text-xs text-ink-muted sm:col-span-2">This creates a Vendor Master entry and assigns it to {siteName}, {districtName}. Other sites will not include it in their quotation lists unless it is assigned there too.</p>
+              <Field label="Shop name">
+                <input className="input" required maxLength={300} value={newShop.name} onChange={(event) => setNewShop({ ...newShop, name: event.target.value })} />
+              </Field>
+              <Field label="GSTIN (optional)">
+                <input className="input uppercase" maxLength={15} value={newShop.gstin} onChange={(event) => setNewShop({ ...newShop, gstin: event.target.value.toUpperCase() })} />
+              </Field>
+              <Field label="Address (optional)" className="sm:col-span-2">
+                <textarea className="input min-h-[56px]" value={newShop.address} onChange={(event) => setNewShop({ ...newShop, address: event.target.value })} />
+              </Field>
+              <Field label="Phone (optional)">
+                <input className="input" value={newShop.phone} onChange={(event) => setNewShop({ ...newShop, phone: event.target.value })} />
+              </Field>
+              <div className="flex items-end gap-2">
+                <Button type="submit" loading={busy === 'create'} disabled={!!busy || !newShop.name.trim()}><Plus className="h-4 w-4" /> Add to {siteName}</Button>
+                <Button type="button" variant="ghost" disabled={!!busy} onClick={() => setCreateOpen(false)}>Cancel</Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </details>
+  );
+}
+
+interface SiteNumbers {
+  fy: string;
+  PO: { nextValue: number; highestIssued: number; preview: string };
+  WO: { nextValue: number; highestIssued: number; preview: string };
+  IND: { nextValue: number; highestIssued: number; preview: string };
+}
+
+const NUMBER_ROWS = [
+  { k: 'PO', label: 'Next Purchase Order number' },
+  { k: 'WO', label: 'Next Work Order number' },
+  { k: 'IND', label: 'Next indent number' },
+] as const;
+
+function SiteSetup({ site, first, canEdit, canNumbers, fy, onSaved, onCancel }: { site: SiteInfo; first: boolean; canEdit: boolean; canNumbers: boolean; fy: string | null; onSaved: () => void; onCancel?: () => void }) {
+  const toast = useToast();
+  const { data: numbers } = useSWR<SiteNumbers>(`/sites/${site.id}/numbering${fy ? `?fy=${fy}` : ''}`, fetcher);
+  const [next, setNext] = useState<Record<'PO' | 'WO' | 'IND', string>>({ PO: '', WO: '', IND: '' });
   const [f, setF] = useState({
     name: site.name,
     code: site.code ?? '',
@@ -319,7 +458,7 @@ function SiteSetup({ site, first, canEdit, onSaved, onCancel }: { site: SiteInfo
       <h1 className="h-page mt-1">{first ? `Set up ${site.name}` : `Site details: ${site.name}`}</h1>
       <p className="mt-1 text-sm text-ink-muted">
         {first
-          ? 'Only once. The site code and these addresses are filled in automatically on every Purchase Order and Work Order for this site.'
+          ? 'Only once. These addresses are filled in automatically on every Purchase Order and Work Order for this site.'
           : 'Changes apply to new orders and quotations. Orders already made keep the addresses printed on them (you can edit those on each order).'}
       </p>
       <form
@@ -329,6 +468,8 @@ function SiteSetup({ site, first, canEdit, onSaved, onCancel }: { site: SiteInfo
           setBusy(true);
           try {
             await api(`/sites/${site.id}/setup`, { method: 'PUT', json: f });
+            const changed = Object.fromEntries(Object.entries(next).filter(([, v]) => v.trim() !== '').map(([k, v]) => [k, Number(v)]));
+            if (canNumbers && Object.keys(changed).length) await api(`/sites/${site.id}/numbering`, { method: 'PUT', json: { fy: numbers?.fy ?? fy, ...changed } });
             onSaved();
           } catch (err) {
             toast.error(err);
@@ -342,19 +483,6 @@ function SiteSetup({ site, first, canEdit, onSaved, onCancel }: { site: SiteInfo
           <Field label="Site name" help='Several projects in one city can each be a site, e.g. "Chennai - Kelambakkam", "Chennai - Kovur".'>
             <input className="input" value={f.name} onChange={set('name')} required maxLength={200} />
           </Field>
-          <Field label="Site code" help="2 or 3 letters, used in order numbers: AV/KK/03. e.g. KK for Kanyakumari, MAD for Madurai.">
-            <input
-              className="input w-32 uppercase tracking-wider"
-              value={f.code}
-              onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) })}
-              required
-              minLength={2}
-              maxLength={3}
-              pattern="[A-Z]{2,3}"
-              autoCapitalize="characters"
-            />
-          </Field>
-          {!first && site.code && f.code !== site.code && <p className="help text-attention">Orders already numbered keep their old code. New numbers use {f.code || '…'}.</p>}
         </fieldset>
         <fieldset className="card space-y-3 p-4">
           <legend className="h-section px-1">2. Billing (bill to)</legend>
@@ -384,6 +512,35 @@ function SiteSetup({ site, first, canEdit, onSaved, onCancel }: { site: SiteInfo
             <textarea className="input min-h-[64px]" value={f.billAddress} onChange={set('billAddress')} />
           </Field>
         </fieldset>
+        {canNumbers && (
+          <fieldset className="card space-y-3 p-4">
+            <legend className="h-section px-1">5. Order numbers{numbers ? ` (FY ${numbers.fy})` : ''}</legend>
+            <p className="help -mt-1">This site counts its own orders. Leave a box empty to carry on from the last number. To continue from paper orders, type the next number to use.</p>
+            {!numbers ? (
+              <Skeleton className="h-24" />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-3">
+                {NUMBER_ROWS.map(({ k, label }) => {
+                  const n = numbers[k];
+                  return (
+                    <Field key={k} label={label} help={`Next: ${n.preview}${n.highestIssued ? ` · last used ${n.highestIssued}` : ' · none used yet'}`}>
+                      <input
+                        className="input"
+                        type="number"
+                        inputMode="numeric"
+                        min={n.highestIssued + 1}
+                        step={1}
+                        placeholder={String(n.nextValue)}
+                        value={next[k]}
+                        onChange={(e) => setNext({ ...next, [k]: e.target.value })}
+                      />
+                    </Field>
+                  );
+                })}
+              </div>
+            )}
+          </fieldset>
+        )}
         <div className="sticky bottom-[72px] z-10 flex gap-2 bg-white/90 py-3 backdrop-blur md:bottom-0">
           {onCancel && (
             <Button type="button" variant="secondary" onClick={onCancel}>
@@ -395,6 +552,12 @@ function SiteSetup({ site, first, canEdit, onSaved, onCancel }: { site: SiteInfo
           </Button>
         </div>
       </form>
+      {first && (
+        <div className="mt-5">
+          <h2 className="mb-2 h-section">Quotation shops for {site.name}</h2>
+          <SiteShopMaster siteId={site.id} siteName={site.name} districtName={site.district.name} canEdit={canEdit} />
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-# PO Workbook
+# Purchase Register
 
 Purchase Order and Work Order management for construction sites: scan a vendor bill, check what was read, create the PO or WO with a district-wise number, record the items in the Workbook, export one purchase-file PDF.
 

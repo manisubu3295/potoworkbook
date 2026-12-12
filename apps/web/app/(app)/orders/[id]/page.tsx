@@ -19,6 +19,7 @@ import { Button, ConfirmDialog, EmptyState, Field, Modal, Skeleton, StatusBadge,
 
 interface OrderResponse {
   id: string;
+  printDefaults?: { gst?: boolean; totals?: boolean };
   type: 'PO' | 'WO';
   status: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'CANCELLED';
   number: string | null;
@@ -76,7 +77,7 @@ export default function OrderPage() {
 function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => void }) {
   const router = useRouter();
   const toast = useToast();
-  const { me } = useSession();
+  const { me, can } = useSession();
   const [amending, setAmending] = useState(false);
   const editable = order.canEdit || amending;
   const [doc, setDoc] = useState<Doc>(() => ({
@@ -265,13 +266,13 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               <Field label="Refer to" help="Fills in the reference line and date for you">
                 <select
                   className="input"
-                  value=""
+                  value={String(order.referenceOptions.findIndex((r) => r.text === (c.referenceText ?? '') && (r.date ?? null) === (c.referenceDate ?? null)))}
                   onChange={(e) => {
                     const r = order.referenceOptions[Number(e.target.value)];
-                    if (r) setC({ referenceText: r.text, referenceDate: r.date });
+                    setC(r ? { referenceText: r.text, referenceDate: r.date } : { referenceText: null, referenceDate: null });
                   }}
                 >
-                  <option value="">Choose a quotation…</option>
+                  <option value="-1">Choose a quotation…</option>
                   {order.referenceOptions.map((r, i) => (
                     <option key={i} value={i}>
                       {r.label}
@@ -299,6 +300,15 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               </Field>
               <Field label="Indent date">
                 <input className="input" type="date" value={c.indentDate ?? ''} readOnly={!editable} onChange={(e) => setC({ indentDate: e.target.value || null })} />
+              </Field>
+              <Field label="Indent heading" help="Top line of the purchase indent page">
+                <input className="input" placeholder="MATA AMRITANANDAMAYI MATH" value={c.indentHeading ?? ''} readOnly={!editable} onChange={(e) => setC({ indentHeading: e.target.value || null })} />
+              </Field>
+              <Field label="Institution">
+                <input className="input" placeholder={c.header?.orgName ?? 'AMRITA'} value={c.indentInstitution ?? ''} readOnly={!editable} onChange={(e) => setC({ indentInstitution: e.target.value || null })} />
+              </Field>
+              <Field label="Department" className="sm:col-span-2">
+                <input className="input" placeholder="CONSTRUCTION STORE" value={c.indentDepartment ?? ''} readOnly={!editable} onChange={(e) => setC({ indentDepartment: e.target.value || null })} />
               </Field>
               <Field label="Subject" className="sm:col-span-2">
                 <input className="input" value={c.subject ?? ''} readOnly={!editable} onChange={(e) => setC({ subject: e.target.value || null })} />
@@ -379,6 +389,41 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
             onChange={(fn) => change((d) => ({ ...d, content: fn(d.content as any) as any }))}
             onRemoved={(msg, undo) => toast.ok(msg, { undo })}
           />
+
+          <section className="card space-y-2 p-4" aria-labelledby="print-h">
+            <h2 id="print-h" className="h-section">
+              On the PDF
+            </h2>
+            <p className="help">For this order only. The usual choice is set in Settings › PDF fields.{!editable ? ' Only the printout changes; amounts stay as approved.' : ''}</p>
+            {([
+              ['gst', 'GST lines'],
+              ['totals', 'Sub total and final total'],
+            ] as const).map(([k, label]) => {
+              const on = c.print?.[k] ?? order.printDefaults?.[k] !== false;
+              return (
+                <label key={k} className="flex min-h-[44px] cursor-pointer items-center gap-3 text-sm">
+                  <input
+                    type="checkbox"
+                    className="h-5 w-5 accent-navy-700"
+                    checked={on}
+                    disabled={!editable && !(can('createDraft') && order.status !== 'CANCELLED')}
+                    onChange={async (e) => {
+                      const print = { ...(c.print ?? {}), [k]: e.target.checked };
+                      if (editable) return setC({ print });
+                      try {
+                        await api(`/orders/${order.id}/print`, { method: 'PUT', json: { print } });
+                        setDoc((d) => ({ ...d, content: { ...d.content, print } }));
+                        toast.ok(e.target.checked ? `${label} will print` : `${label} left out of the PDF`);
+                      } catch (err) {
+                        toast.error(err);
+                      }
+                    }}
+                  />
+                  <span>Print {label.toLowerCase()}</span>
+                </label>
+              );
+            })}
+          </section>
 
           <details className="card group space-y-3 p-4">
             <summary className="flex min-h-[32px] cursor-pointer list-none items-center justify-between text-sm">
@@ -627,7 +672,7 @@ function Attachments({ order, reload }: { order: OrderResponse; reload: () => vo
         {order.quotations.map((q) => (
           <li key={q.id}>
             <Link href={`/quotations/${q.id}`} className="text-navy-700 underline-offset-2 hover:underline">
-              Quotation {q.number ?? '(draft)'}
+              {q.number ? `Quotation ${q.number}` : 'Quotation'}
             </Link>
           </li>
         ))}
@@ -709,7 +754,7 @@ function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange
           Download everything
         </h2>
         <div className="flex flex-wrap gap-2">
-          <a href={`/api/orders/${order.id}/reports.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
+          <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
             <FileDown className="h-4 w-4" /> PDF
           </a>
           <a href={`/api/orders/${order.id}/reports.xlsx`} className="btn-secondary min-h-[44px]">
@@ -718,10 +763,7 @@ function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange
         </div>
       </div>
       <p className="help mt-1">
-        Quotation, bill, {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook in one file.{' '}
-        <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="font-medium text-navy-700 underline">
-          With the scanned bill pages too
-        </a>
+        Quotation, bill, {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook in one file.
       </p>
 
       <h3 className="mt-4 text-sm font-semibold">Quotations</h3>

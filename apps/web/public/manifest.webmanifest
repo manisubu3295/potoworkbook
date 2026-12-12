@@ -1,6 +1,6 @@
 {
-  "name": "PO Workbook",
-  "short_name": "PO Workbook",
+  "name": "Purchase Register",
+  "short_name": "Purchase Register",
   "description": "Vendor bills to purchase orders, work orders and item register",
   "start_url": "/",
   "scope": "/",

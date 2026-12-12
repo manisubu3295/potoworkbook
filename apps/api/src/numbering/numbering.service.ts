@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DocType, Prisma } from '@prisma/client';
-import { formatDocNumber, patternUsesSite, periodKey, ResetPeriod, Separator } from '@pow/core';
+import { financialYear, formatDocNumber, patternUsesSite, periodKey, ResetPeriod, Separator } from '@pow/core';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 
@@ -25,13 +25,17 @@ export class NumberingService {
    */
   async allocate(
     tx: Prisma.TransactionClient,
-    opts: { entityId: string; districtId: string; siteId?: string | null; docType: DocType; date: Date; userId?: string; orderId?: string; estimateId?: string },
+    opts: { entityId: string; districtId: string; siteId?: string | null; docType: DocType; date: Date; userId?: string; orderId?: string; estimateId?: string; draftReference?: { shopName: string; date: string; formatIndex?: number } },
   ): Promise<Allocation> {
     const district = await tx.district.findUniqueOrThrow({ where: { id: opts.districtId }, include: { entity: true } });
     if (district.entityId !== opts.entityId) throw fail.bad('District does not belong to this entity.');
     const pk = periodKey(district.resetPeriod as ResetPeriod, opts.date);
     const pattern = this.patternFor(district.entity, opts.docType);
-    const { scope, siteCode } = await this.siteScope(tx, pattern, opts.siteId);
+    const { scope, siteCode } = await this.siteScope(tx, pattern, opts.siteId, opts.docType);
+
+    if (opts.draftReference) {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'draft-quotation:' + opts.entityId}))::text`;
+    }
 
     await tx.$executeRaw`
       INSERT INTO "NumberSequence" ("id", "entityId", "districtId", "docType", "periodKey", "scope", "nextValue", "highestIssued", "updatedAt")
@@ -44,8 +48,9 @@ export class NumberingService {
         AND "docType" = ${opts.docType}::"DocType" AND "periodKey" = ${pk} AND "scope" = ${scope}
       FOR UPDATE`;
     const row = rows[0];
-    const seq = Math.max(row.nextValue, row.highestIssued + 1);
-    const number = formatDocNumber({
+    const issued = opts.draftReference ? await tx.issuedNumber.aggregate({ where: { entityId: opts.entityId, docType: opts.docType }, _max: { seq: true } }) : null;
+    const seq = Math.max(row.nextValue, row.highestIssued + 1, (issued?._max.seq ?? 0) + 1);
+    const standardNumber = formatDocNumber({
       pattern,
       entityCode: district.entity.shortCode,
       districtCode: district.code,
@@ -56,6 +61,15 @@ export class NumberingService {
       date: opts.date,
       separator: district.entity.separator as Separator,
     });
+    const shopName = opts.draftReference?.shopName.replace(/[/\\\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() || 'UNSPECIFIED SHOP';
+    const date = opts.draftReference?.date.replace(/-/g, '') ?? '';
+    const serial = `QT${String(seq).padStart(Math.max(1, district.padWidth), '0')}`;
+    const draftFormats = [
+      `${shopName}/${date}/${serial}`, `${shopName}/${serial}/${date}`, `${date}/${shopName}/${serial}`,
+      `${date}/${serial}/${shopName}`, `${serial}/${shopName}/${date}`, `${serial}/${date}/${shopName}`,
+      `${shopName}-${date}/${serial}`, `${shopName}/${date}-${serial}`, `${date}-${shopName}/${serial}`, `${serial}/${date}-${shopName}`,
+    ];
+    const number = opts.draftReference ? draftFormats[(opts.draftReference.formatIndex ?? 0) % draftFormats.length] : standardNumber;
     await tx.numberSequence.update({ where: { id: row.id }, data: { nextValue: seq + 1, highestIssued: seq } });
     await tx.issuedNumber.create({
       data: {
@@ -74,17 +88,92 @@ export class NumberingService {
     return { number, seq, periodKey: pk };
   }
 
+  /** PO and WO numbers always run per site (each site has its own count). */
+  static perSite(docType: DocType | string) {
+    return docType === 'PO' || docType === 'WO';
+  }
+
   /**
-   * Numbers run per site when the pattern carries {SITE}: the series is keyed by the site,
-   * and the site must have its code set (in the site's first-time setup).
+   * The series key. PO and WO: always the site. Others: the site only when the pattern carries
+   * {SITE}. A site code is needed only when the pattern prints it.
    */
-  private async siteScope(db: Prisma.TransactionClient | PrismaService, pattern: string, siteId?: string | null) {
-    if (!patternUsesSite(pattern)) return { scope: '', siteCode: null as string | null };
-    if (!siteId) throw fail.bad('This number needs a site.', 'Numbers of this pattern carry the site code; open the order from its site.');
+  private async siteScope(db: Prisma.TransactionClient | PrismaService, pattern: string, siteId?: string | null, docType?: DocType) {
+    const bySite = patternUsesSite(pattern) || (docType != null && NumberingService.perSite(docType));
+    if (!bySite) return { scope: '', siteCode: null as string | null };
+    if (!siteId) throw fail.bad('This number needs a site.', 'Each site has its own order numbers; open the order from its site.');
     const site = await db.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, name: true } });
-    if (!site?.code)
-      throw fail.bad(`Site ${site?.name ?? ''} has no site code yet.`, 'Open the site, tap "Edit site details" and enter its 2- or 3-letter code (e.g. KK).');
+    if (!site) throw fail.notFound('The site');
+    if (patternUsesSite(pattern) && !site.code)
+      throw fail.bad(`Site ${site.name} has no site code yet.`, 'Open the site, tap "Edit site details" and enter its 2- or 3-letter code (e.g. KK).');
     return { scope: site.id, siteCode: site.code };
+  }
+
+  /** The date standing for a financial year label such as "26-27" (or today). */
+  static fyDate(fyLabel?: string | null): Date {
+    const m = /^(\d{2})-(\d{2})$/.exec(fyLabel ?? '');
+    if (!m) return new Date();
+    return new Date(2000 + Number(m[1]), 6, 1);
+  }
+
+  // ---- indent numbers: AVKK/N/03/2026-27, one count per site and financial year ----
+
+  private indentKey(siteId: string, date: Date) {
+    return { docType: `IND:${siteId}`, periodKey: `FY${financialYear(date).label}` };
+  }
+
+  private async indentFormat(db: Prisma.TransactionClient | PrismaService, entityId: string, districtId: string, seq: number, date: Date) {
+    const [entity, district] = await Promise.all([
+      db.entity.findUniqueOrThrow({ where: { id: entityId } }),
+      db.district.findUniqueOrThrow({ where: { id: districtId } }),
+    ]);
+    const fy = financialYear(date);
+    return `${entity.shortCode}${district.code}/N/${String(seq).padStart(2, '0')}/${fy.start}-${String((fy.start + 1) % 100).padStart(2, '0')}`;
+  }
+
+  private async lockIndent(tx: Prisma.TransactionClient, entityId: string, siteId: string, date: Date) {
+    const { docType, periodKey: pk } = this.indentKey(siteId, date);
+    await tx.$executeRaw`
+      INSERT INTO "EntitySequence" ("id", "entityId", "docType", "periodKey", "nextValue", "highestIssued", "updatedAt")
+      VALUES (${'es_' + entityId + '_IND_' + siteId + '_' + pk}, ${entityId}, ${docType}, ${pk}, 1, 0, now())
+      ON CONFLICT ("entityId", "docType", "periodKey") DO NOTHING`;
+    const rows = await tx.$queryRaw<{ id: string; nextValue: number; highestIssued: number }[]>`
+      SELECT "id", "nextValue", "highestIssued" FROM "EntitySequence"
+      WHERE "entityId" = ${entityId} AND "docType" = ${docType} AND "periodKey" = ${pk} FOR UPDATE`;
+    return rows[0];
+  }
+
+  /** Next indent number for a site; call inside the transaction that creates the order. */
+  async allocateIndent(tx: Prisma.TransactionClient, entityId: string, districtId: string, siteId: string, date: Date): Promise<string> {
+    const row = await this.lockIndent(tx, entityId, siteId, date);
+    const seq = Math.max(row.nextValue, row.highestIssued + 1);
+    await tx.entitySequence.update({ where: { id: row.id }, data: { nextValue: seq + 1, highestIssued: seq } });
+    return this.indentFormat(tx, entityId, districtId, seq, date);
+  }
+
+  /** What a site will get next: PO, WO and indent, for one financial year. */
+  async sitePreview(siteId: string, date: Date) {
+    const site = await this.prisma.site.findUniqueOrThrow({ where: { id: siteId }, include: { district: true } });
+    const entityId = site.district.entityId;
+    const [po, wo] = await Promise.all([this.preview(site.districtId, 'PO', date, siteId), this.preview(site.districtId, 'WO', date, siteId)]);
+    const k = this.indentKey(siteId, date);
+    const row = await this.prisma.entitySequence.findUnique({ where: { entityId_docType_periodKey: { entityId, docType: k.docType, periodKey: k.periodKey } } });
+    const indNext = row ? Math.max(row.nextValue, row.highestIssued + 1) : 1;
+    const ind = { nextValue: indNext, highestIssued: row?.highestIssued ?? 0, preview: await this.indentFormat(this.prisma, entityId, site.districtId, indNext, date) };
+    const pick = (p: { nextValue: number; highestIssued: number; preview: string }) => ({ nextValue: p.nextValue, highestIssued: p.highestIssued, preview: p.preview });
+    return { fy: financialYear(date).label, PO: pick(po), WO: pick(wo), IND: ind };
+  }
+
+  /** Set where a site's indent count goes next; refuses a number already given. */
+  async setNextIndent(siteId: string, nextValue: number, date: Date) {
+    if (!Number.isInteger(nextValue) || nextValue < 1) throw fail.bad('Next number must be a whole number of 1 or more.');
+    const site = await this.prisma.site.findUniqueOrThrow({ where: { id: siteId }, include: { district: true } });
+    return this.prisma.$transaction(async (tx) => {
+      const row = await this.lockIndent(tx, site.district.entityId, siteId, date);
+      if (nextValue <= row.highestIssued)
+        throw fail.bad(`Next indent number must be higher than ${row.highestIssued}, the highest already given.`, `Enter ${row.highestIssued + 1} or more.`);
+      await tx.entitySequence.update({ where: { id: row.id }, data: { nextValue } });
+      return { nextValue, highestIssued: row.highestIssued };
+    });
   }
 
   /** Preview the next number without allocating it. */
@@ -92,8 +181,9 @@ export class NumberingService {
     const district = await this.prisma.district.findUniqueOrThrow({ where: { id: districtId }, include: { entity: true } });
     const pk = periodKey(district.resetPeriod as ResetPeriod, date);
     const pattern = this.patternFor(district.entity, docType);
-    const site = patternUsesSite(pattern) && siteId ? await this.prisma.site.findUnique({ where: { id: siteId }, select: { id: true, code: true } }) : null;
-    const scope = patternUsesSite(pattern) ? site?.id ?? '' : '';
+    const bySite = patternUsesSite(pattern) || NumberingService.perSite(docType);
+    const site = bySite && siteId ? await this.prisma.site.findUnique({ where: { id: siteId }, select: { id: true, code: true } }) : null;
+    const scope = bySite ? site?.id ?? '' : '';
     const seqRow = await this.prisma.numberSequence.findUnique({
       where: { entityId_districtId_docType_periodKey_scope: { entityId: district.entityId, districtId, docType, periodKey: pk, scope } },
     });
@@ -125,7 +215,7 @@ export class NumberingService {
     const district = await this.prisma.district.findUniqueOrThrow({ where: { id: districtId }, include: { entity: true } });
     const pk = periodKey(district.resetPeriod as ResetPeriod, date);
     const pattern = this.patternFor(district.entity, docType);
-    const scope = patternUsesSite(pattern) && siteId ? (await this.siteScope(this.prisma, pattern, siteId)).scope : '';
+    const scope = (patternUsesSite(pattern) || NumberingService.perSite(docType)) && siteId ? (await this.siteScope(this.prisma, pattern, siteId, docType)).scope : '';
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`
         INSERT INTO "NumberSequence" ("id", "entityId", "districtId", "docType", "periodKey", "scope", "nextValue", "highestIssued", "updatedAt")

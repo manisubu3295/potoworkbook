@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, Post, Put, Res } from '@nestjs/common';
+import { randomInt } from 'node:crypto';
 import { ApiTags } from '@nestjs/swagger';
 import { copyLines, displayDate, EntityQuotationContent, OrderContent, toLocalIso } from '@pow/core';
 import type { Response } from 'express';
@@ -23,6 +24,17 @@ import { NumberingService } from '../numbering/numbering.service';
 const ESTIMATE_TITLES = ['QUOTATION', 'RATE STATEMENT'];
 const MAX_PER_PURCHASE = 10;
 
+/** Quotation GST is opt-in; when off, both the printed and stored total exclude tax. */
+function estimateTotals(content: EntityQuotationContent) {
+  if (content.includeGst === true) return contentTotals(content);
+  return contentTotals({
+    ...content,
+    lines: (content.lines ?? []).map((line) => ({ ...line, gstRate: null })),
+    charges: (content.charges ?? []).map((charge) => ({ ...charge, taxable: false })),
+    amountInWords: null,
+  });
+}
+
 /** The percentage the user gives for an estimate: added to (or, if negative, taken off) the bill's rates. */
 function marginOf(v: unknown): number | null {
   if (v == null || v === '') return null;
@@ -38,7 +50,7 @@ function marginOf(v: unknown): number | null {
 export function estimateDateOf(e: { createdAt: Date; content: unknown }): string {
   const made = toLocalIso(e.createdAt);
   const chosen = (e.content as any)?.estimateDate;
-  return typeof chosen === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(chosen) && chosen >= made ? chosen : made;
+  return typeof chosen === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(chosen) ? chosen : made;
 }
 
 export function ratesLabel(c: { pricing?: { basis?: string; marginPct?: number | null } } | null | undefined) {
@@ -71,10 +83,17 @@ export class EstimateController {
     return { e, o: null };
   }
 
+  private async sourceShop(siteId: string, name: unknown) {
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 300) throw fail.bad('Select a valid shop reference.');
+    const assigned = await this.prisma.siteVendor.findFirst({ where: { siteId, vendor: { active: true, name: { equals: name.trim(), mode: 'insensitive' } } }, select: { vendor: { select: { name: true, address: true } } } });
+    if (assigned) return assigned.vendor;
+    throw fail.bad('That shop is not in this site’s Vendor Master. Add it to the site’s Shop master first.');
+  }
+
   /** Make the estimate from the checked items list, before the PO/WO. This is the usual way. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post('purchases/:billId/estimate')
-  async fromBill(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Body() body: { title?: string; marginPct?: number | string | null }) {
+  async fromBill(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Body() body: { title?: string; marginPct?: number | string | null; sourceShopName?: string }) {
     const pct = marginOf(body.marginPct);
     const b = await this.prisma.bill.findUnique({ where: { id: billId } });
     if (!b || b.kind !== 'BILL') throw fail.notFound('The purchase');
@@ -83,7 +102,7 @@ export class EstimateController {
     if ((await this.prisma.estimate.count({ where: { billId } })) >= MAX_PER_PURCHASE) throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`, 'Open one of them and change its rates instead.');
     const order = b.orderId ? await this.prisma.order.findUnique({ where: { id: b.orderId } }) : null;
     if (order?.status === 'CANCELLED') throw fail.bad('The order for this purchase is cancelled.');
-    const site = await this.prisma.site.findUniqueOrThrow({ where: { id: b.siteId } });
+    const site = await this.prisma.site.findUniqueOrThrow({ where: { id: b.siteId }, include: { district: { include: { entity: true } } } });
     const d = (b.data ?? {}) as any;
     const lines = copyLines(d.lines ?? []).map((l: any, i: number) => ({ ...l, amountOverride: d.lines?.[i]?.amountOverride }));
     const content = estimateContent(site, body.title, {
@@ -93,32 +112,58 @@ export class EstimateController {
       overrides: Object.fromEntries(Object.entries(d.overrides ?? {}).filter(([k]) => !k.startsWith('lines.'))) as any,
       roundToRupee: d.roundToRupee !== false,
     }, null, pct);
+    content.to = siteRecipient(site);
+    if (b.vendorName || d.header?.vendorName) content.sourceShop = { name: b.vendorName || d.header.vendorName, address: d.header?.vendorAddress ?? null };
+    if (body.sourceShopName) content.sourceShop = await this.sourceShop(b.siteId, body.sourceShopName);
     if (b.billDate) content.estimateDate = toLocalIso(new Date(new Date(b.billDate).getTime() - 5 * 24 * 60 * 60 * 1000));
-    return this.save(u, content, { entityId: b.entityId, districtId: b.districtId, billId, orderId: order?.id ?? null });
+    return this.save(u, content, { entityId: b.entityId, districtId: b.districtId, siteId: b.siteId, billId, orderId: order?.id ?? null });
   }
 
   /** For an order made without an items list. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post('orders/:orderId/estimate')
-  async create(@CurrentUser() u: AuthUser, @Param('orderId') orderId: string, @Body() body: { title?: string; marginPct?: number | string | null }) {
+  async create(@CurrentUser() u: AuthUser, @Param('orderId') orderId: string, @Body() body: { title?: string; marginPct?: number | string | null; sourceShopName?: string }) {
     const pct = marginOf(body.marginPct);
     const o = await this.order(u, orderId);
     if (o.status === 'CANCELLED') throw fail.bad('This order is cancelled.');
     if ((await this.prisma.estimate.count({ where: { OR: [{ orderId }, ...(o.billId ? [{ billId: o.billId }] : [])] } })) >= MAX_PER_PURCHASE)
       throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`, 'Open one of them and change its rates instead.');
-    const site = await this.prisma.site.findUniqueOrThrow({ where: { id: o.siteId } });
+    const site = await this.prisma.site.findUniqueOrThrow({ where: { id: o.siteId }, include: { district: { include: { entity: true } } } });
     const c = o.content as unknown as OrderContent;
     const content = estimateContent(site, body.title, { lines: (c.lines ?? []).map((l) => ({ ...l })), charges: c.charges ?? [], supplyType: c.supplyType, overrides: c.overrides, roundToRupee: c.roundToRupee }, c.subject ?? null, pct);
+    content.to = siteRecipient(site);
+    if (o.billId && c.vendor?.name) content.sourceShop = { name: c.vendor.name, address: c.vendor.address ?? null };
+    if (body.sourceShopName) content.sourceShop = await this.sourceShop(o.siteId, body.sourceShopName);
     if (o.billDate) content.estimateDate = toLocalIso(new Date(new Date(o.billDate).getTime() - 5 * 24 * 60 * 60 * 1000));
-    return this.save(u, content, { entityId: o.entityId, districtId: o.districtId, billId: o.billId, orderId });
+    return this.save(u, content, { entityId: o.entityId, districtId: o.districtId, siteId: o.siteId, billId: o.billId, orderId });
   }
 
-  private async save(u: AuthUser, content: EntityQuotationContent, to: { entityId: string; districtId: string; billId: string | null; orderId: string | null }) {
-    const totals = contentTotals(content);
+  private async save(u: AuthUser, content: EntityQuotationContent, to: { entityId: string; districtId: string; siteId: string; billId: string | null; orderId: string | null }) {
+    const totals = estimateTotals(content);
     const e = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'draft-layout:' + (to.billId ?? to.orderId)}))::text`;
+      const count = await tx.estimate.count({ where: to.billId ? { billId: to.billId } : { orderId: to.orderId } });
+      if (count >= MAX_PER_PURCHASE) throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`);
+      const where = to.billId ? { billId: to.billId } : { orderId: to.orderId };
+      const previous = await tx.estimate.findMany({ where, select: { id: true, content: true }, orderBy: { createdAt: 'asc' } });
+      const used = new Set<number>();
+      for (const row of previous) {
+        const old = row.content as unknown as EntityQuotationContent;
+        if (Number.isInteger(old.draftLayout) && old.draftLayout! >= 0 && old.draftLayout! < 10) used.add(old.draftLayout!);
+      }
+      for (const row of previous) {
+        const old = row.content as unknown as EntityQuotationContent;
+        if (Number.isInteger(old.draftLayout) && old.draftLayout! >= 0 && old.draftLayout! < 10) continue;
+        const available = Array.from({ length: 10 }, (_, i) => i).filter((i) => !used.has(i));
+        if (!available.length) break;
+        const layout = available[randomInt(available.length)];
+        await tx.estimate.update({ where: { id: row.id }, data: { content: { ...old, draftLayout: layout } as any } });
+        used.add(layout);
+      }
+      const available = Array.from({ length: 10 }, (_, i) => i).filter((i) => !used.has(i));
+      content.draftLayout = available[randomInt(available.length)];
       const created = await tx.estimate.create({ data: { orderId: to.orderId, billId: to.billId, title: content.title, content: content as any, grandTotal: dec(totals.grandTotal), createdById: u.id } });
-      // the estimate's own date (createdAt) is its real date; the number comes from the EST series of that date
-      const alloc = await this.numbering.allocate(tx, { entityId: to.entityId, districtId: to.districtId, docType: 'EST', date: created.createdAt, userId: u.id, estimateId: created.id });
+      const alloc = await this.numbering.allocate(tx, { entityId: to.entityId, districtId: to.districtId, siteId: to.siteId, docType: 'EST', date: created.createdAt, userId: u.id, estimateId: created.id, draftReference: { shopName: content.sourceShop?.name ?? '', date: content.estimateDate || toLocalIso(created.createdAt), formatIndex: count } });
       const done = await tx.estimate.update({ where: { id: created.id }, data: { number: alloc.number } });
       await this.audit.log(u, 'CREATE', 'Estimate', created.id, null, { orderId: to.orderId, billId: to.billId, number: alloc.number, title: content.title }, tx);
       return done;
@@ -130,10 +175,17 @@ export class EstimateController {
   async get(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     const { e, o } = await this.load(u, id);
     const owner = o ?? (e.billId ? await this.prisma.bill.findUniqueOrThrow({ where: { id: e.billId } }) : null);
-    const header = owner ? await defaultEstimateHeader(this.prisma, this.docs, this.settings, owner.entityId, owner.districtId) : null;
+    const header = owner ? await defaultEstimateHeader(this.prisma, this.docs, this.settings, owner.entityId, owner.districtId, owner.siteId) : null;
+    const site = owner ? await this.prisma.site.findUniqueOrThrow({ where: { id: owner.siteId }, include: { district: { include: { entity: true } } } }) : null;
+    const billId = e.billId ?? o?.billId;
+    const assigned = owner ? await this.prisma.siteVendor.findMany({ where: { siteId: owner.siteId, vendor: { active: true } }, select: { vendor: { select: { name: true, address: true } } }, orderBy: { vendor: { name: 'asc' } } }) : [];
+    const shops = new Map<string, { name: string; address: string | null }>();
+    for (const { vendor } of assigned) shops.set(vendor.name.trim().toLocaleLowerCase(), { name: vendor.name, address: vendor.address });
     return {
       ...e,
       defaultHeader: header,
+      defaultRecipient: site ? siteRecipient(site) : null,
+      shops: [...shops.values()],
       editable: this.editable(u, o?.status ?? null),
       order: o && { id: o.id, type: o.type, status: o.status, number: o.number, revision: o.revision, siteId: o.siteId },
       billId: e.billId,
@@ -152,8 +204,14 @@ export class EstimateController {
   async update(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { content: any; saveHeaderAsDefault?: boolean }) {
     const { e, o } = await this.load(u, id);
     if (!this.editable(u, o?.status ?? null)) throw fail.forbidden('This quotation can no longer be edited.');
+    if (body.saveHeaderAsDefault && !isAdmin(u)) throw fail.forbidden('Only an admin can change the default quotation header.');
     const prev = e.content as unknown as EntityQuotationContent;
     const content = sanitizeQuotationContent(body.content, prev) as EntityQuotationContent & { estimateDate?: string | null };
+    const owner = o ?? (e.billId ? await this.prisma.bill.findUniqueOrThrow({ where: { id: e.billId } }) : null);
+    if (content.sourceShop?.name?.trim()) {
+      if (!owner) throw fail.bad('The quotation has no site for its shop master.');
+      content.sourceShop = await this.sourceShop(owner.siteId, content.sourceShop.name);
+    } else content.sourceShop = null;
     const made = toLocalIso(e.createdAt);
     const asked = body.content?.estimateDate !== undefined ? body.content.estimateDate : (prev as any).estimateDate;
     if (asked != null && asked !== '') {
@@ -162,13 +220,12 @@ export class EstimateController {
     } else content.estimateDate = null;
     if (!ESTIMATE_TITLES.includes(content.title)) content.title = 'QUOTATION';
     if (content.header) await this.notAStore(content.header, o?.billId ?? e.billId);
-    const totals = contentTotals(content);
+    const totals = estimateTotals(content);
     const updated = await this.prisma.estimate.update({ where: { id }, data: { content: content as any, title: content.title, grandTotal: dec(totals.grandTotal) } });
     await this.audit.log(u, 'EDIT', 'Estimate', id, { grandTotal: e.grandTotal, content: prev }, { grandTotal: updated.grandTotal, content });
     if (body.saveHeaderAsDefault && content.header) {
-      if (!isAdmin(u)) throw fail.forbidden('Only an admin can change the default quotation header.');
-      const owner = o ?? (await this.prisma.bill.findUniqueOrThrow({ where: { id: e.billId! } }));
-      const key = `estimateHeader:${owner.entityId}`;
+      const headerOwner = owner ?? (await this.prisma.bill.findUniqueOrThrow({ where: { id: e.billId! } }));
+      const key = `estimateHeader:site:${headerOwner.siteId}`;
       const before = await this.settings.get<any>(key, null);
       await this.settings.set(key, content.header);
       await this.audit.log(u, 'EDIT', 'Setting', key, before, content.header);
@@ -221,38 +278,36 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   const o = e.orderId ? await prisma.order.findUniqueOrThrow({ where: { id: e.orderId } }) : null;
   const b = !o && e.billId ? await prisma.bill.findUniqueOrThrow({ where: { id: e.billId } }) : null;
   const owner = (o ?? b)!;
-  const [entity, district, site] = await Promise.all([
+  const [entity, site] = await Promise.all([
     prisma.entity.findUniqueOrThrow({ where: { id: owner.entityId } }),
-    prisma.district.findUniqueOrThrow({ where: { id: owner.districtId } }),
     prisma.site.findUniqueOrThrow({ where: { id: owner.siteId } }),
   ]);
   const cfg = (await docs.templateFor(owner.entityId)).config;
   const c = e.content as unknown as EntityQuotationContent;
-  // the header is typed by the user; no logo on estimates
-  const h = c.header?.orgName || c.header?.address ? c.header : await defaultEstimateHeader(prisma, docs, new SettingsService(prisma as any), owner.entityId, owner.districtId);
+  const h = c.sourceShop?.name?.trim()
+    ? { orgName: c.sourceShop.name, address: c.sourceShop.address ?? null, trustLine: null, phones: null, email: null, gstin: null }
+    : c.header?.orgName || c.header?.address ? c.header : await defaultEstimateHeader(prisma, docs, new SettingsService(prisma as any), owner.entityId, owner.districtId, owner.siteId);
   const lh = { orgName: h!.orgName || entity.name, trustLine: h!.trustLine, address: h!.address, phones: h!.phones, email: h!.email, gstin: h!.gstin, logoDataUrl: null };
-  const totals = contentTotals(c);
-  const orderNo = o?.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : null;
+  const totals = estimateTotals(c);
   const doc: RenderDoc = {
     kind: 'ESTIMATE',
+    draftLayout: c.draftLayout,
     title: c.title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'QUOTATION',
     status: 'APPROVED',
     number: e.number,
     draftRef: e.number ?? '',
     docDate: estimateDateOf(e) as any,
     letterhead: lh,
-    refs: [
-      ['Site', c.siteName || site.name],
-      ['District', district.name],
-    ],
+    refs: [],
+    includeGst: c.includeGst === true,
     party: { label: 'For', name: c.to?.name ?? site.name, address: c.to?.address },
     subject: c.subject,
     referenceText: c.referenceText,
     referenceDate: c.referenceDate,
     lines: c.lines ?? [],
-    charges: c.charges ?? [],
+    charges: c.includeGst === true ? c.charges ?? [] : (c.charges ?? []).map((charge) => ({ ...charge, taxable: false })),
     totals,
-    amountInWords: c.amountInWords || totals.amountInWords,
+    amountInWords: c.includeGst === true ? c.amountInWords || totals.amountInWords : totals.amountInWords,
     terms: c.terms ?? [],
     notes: c.notes,
     signatory: { label: c.signatory?.label || 'Prepared by', name: c.signatory?.name, designation: c.signatory?.designation, forName: lh.orgName },
@@ -260,19 +315,27 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     template: cfg,
   };
   const num = e.number ?? 'Quotation';
-  return { html: renderDocumentHtml(doc), fileName: `Quotation-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Quotation ${num}` };
+  return { html: renderDocumentHtml({ ...doc, fields: (await docs.pdfFields()).quotation }), fileName: `Quotation-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Quotation ${num}` };
 }
 
 /** Header new estimates start with: the saved default for the organisation, else its letterhead details. */
-export async function defaultEstimateHeader(prisma: PrismaService, docs: DocumentsService, settings: SettingsService, entityId: string, districtId: string) {
-  const saved = estimateHeader(await settings.get<any>(`estimateHeader:${entityId}`, null));
+export async function defaultEstimateHeader(prisma: PrismaService, docs: DocumentsService, settings: SettingsService, entityId: string, districtId: string, siteId: string) {
+  const saved = estimateHeader(await settings.get<any>(`estimateHeader:site:${siteId}`, null));
   if (saved) return saved;
-  const [entity, district] = await Promise.all([
+  const [entity, district, site] = await Promise.all([
     prisma.entity.findUniqueOrThrow({ where: { id: entityId } }),
     prisma.district.findUniqueOrThrow({ where: { id: districtId } }),
+    prisma.site.findUniqueOrThrow({ where: { id: siteId } }),
   ]);
   const lh = await docs.letterhead(entity, (await docs.templateFor(entityId)).config, district);
-  return { orgName: lh.orgName, trustLine: lh.trustLine ?? null, address: lh.address ?? null, phones: lh.phones ?? null, email: lh.email ?? null, gstin: lh.gstin ?? null };
+  return { orgName: site.billingName || lh.orgName, trustLine: lh.trustLine ?? null, address: site.billingAddress || site.address || lh.address || null, phones: lh.phones ?? null, email: lh.email ?? null, gstin: site.billingGstin || lh.gstin || null };
+}
+
+function siteRecipient(site: { name: string; address: string | null; billingName: string | null; billingAddress: string | null; district: { entity: { trustLine: string | null } } }) {
+  return {
+    name: site.billingName || site.name,
+    address: [site.district.entity.trustLine, site.billingAddress || site.address].filter(Boolean).join('\n') || null,
+  };
 }
 
 function estimateContent(

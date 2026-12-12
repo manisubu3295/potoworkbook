@@ -20,19 +20,6 @@ interface Tpl {
   latest: { id: string; version: number; createdAt: string; config: Cfg } | null;
 }
 
-const COLUMNS: [string, string][] = [
-  ['serial', 'S.No.'],
-  ['itemCode', 'Item code'],
-  ['description', 'Description'],
-  ['indentNo', 'Indent no.'],
-  ['hsn', 'HSN / SAC'],
-  ['unit', 'Unit'],
-  ['qty', 'Quantity'],
-  ['rate', 'Unit price'],
-  ['discount', 'Discount %'],
-  ['gstRate', 'GST %'],
-  ['amount', 'Amount'],
-];
 const TEXT: [string, string, string?][] = [
   ['orgName', 'Organisation name'],
   ['trustLine', 'Trust line', 'e.g. Managed by Mata Amritanandamayi Math'],
@@ -156,18 +143,14 @@ export default function TemplatesPage() {
               ))}
             </section>
             <section className="card space-y-3 p-4">
-              <h2 className="h-section">Item table columns</h2>
-              <div className="grid grid-cols-2 gap-2">
-                {COLUMNS.map(([k, l]) => (
-                  <label key={k} className="flex min-h-[40px] items-center gap-2 text-sm">
-                    <input type="checkbox" className="h-4 w-4" checked={!!cfg.columns[k]} disabled={k === 'description' || k === 'amount'} onChange={(e) => set({ columns: { ...cfg.columns, [k]: e.target.checked } })} />
-                    {l}
-                  </label>
-                ))}
-              </div>
-              <label className="flex min-h-[40px] items-center gap-2 text-sm">
-                <input type="checkbox" className="h-4 w-4" checked={cfg.showAmountInWords} onChange={(e) => set({ showAmountInWords: e.target.checked })} /> Amount in words
-              </label>
+              <h2 className="h-section">Page layout</h2>
+              <p className="help -mt-2">
+                The columns and parts each PDF prints are chosen in{' '}
+                <Link href="/settings/pdf-fields" className="font-medium text-navy-700 underline">
+                  Settings › PDF fields
+                </Link>
+                .
+              </p>
               <label className="flex min-h-[40px] items-center gap-2 text-sm">
                 <input type="checkbox" className="h-4 w-4" checked={cfg.showIndentReference} onChange={(e) => set({ showIndentReference: e.target.checked })} /> Indent reference
               </label>
@@ -183,7 +166,7 @@ export default function TemplatesPage() {
                 </Field>
               ))}
               <div className="flex items-center justify-between">
-                <span className="label">Default terms</span>
+                <span className="label">PO and WO terms (not printed on quotations, bills or the workbook)</span>
                 <Button variant="ghost" className="min-h-[36px]" onClick={() => set({ terms: [...cfg.terms, ''] })}>
                   <Plus className="h-4 w-4" /> Add
                 </Button>

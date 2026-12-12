@@ -71,17 +71,23 @@ function BillsList() {
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   const [page, setPage] = useState(1);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
   useEffect(() => {
     const h = setTimeout(() => setDebounced(q), 300);
     return () => clearTimeout(h);
   }, [q]);
-  useEffect(() => setPage(1), [tab, debounced]);
+  useEffect(() => setPage(1), [tab, debounced, from, to, sort]);
 
   const status = TABS.find((x) => x.key === tab)!.status;
   const params = new URLSearchParams();
   if (status && !fileId) params.set('status', status);
   if (debounced) params.set('q', debounced);
   if (fileId) params.set('fileId', fileId);
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  if (sort === 'oldest') params.set('sort', 'oldest');
   params.set('page', String(page));
   const { data, isLoading } = useSWR<ListResult>(`/bills?${params}`, fetcher, {
     refreshInterval: (d) => (d?.pendingFiles?.length || d?.rows.some((r) => r.status === 'EXTRACTING') ? 3000 : 30_000),
@@ -125,8 +131,32 @@ function BillsList() {
           <label className="relative flex-1 sm:max-w-xs">
             <span className="sr-only">{t('search')}</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" />
-            <input className="input pl-9" placeholder="Shop, bill number or GST number" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input pl-9" placeholder="File name, shop, bill no. or GST no." value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
+        </div>
+      )}
+      {!fileId && (
+        <div className="mb-4 flex flex-wrap items-end gap-3">
+          <label className="text-sm">
+            <span className="mb-1 block text-ink-muted">Bill date from</span>
+            <input type="date" className="input" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label className="text-sm">
+            <span className="mb-1 block text-ink-muted">to</span>
+            <input type="date" className="input" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+          </label>
+          <label className="text-sm">
+            <span className="mb-1 block text-ink-muted">Order</span>
+            <select className="input" value={sort} onChange={(e) => setSort(e.target.value as 'newest' | 'oldest')}>
+              <option value="newest">Bill date, newest first</option>
+              <option value="oldest">Bill date, oldest first</option>
+            </select>
+          </label>
+          {(from || to) && (
+            <button className="btn-ghost min-h-[44px]" onClick={() => { setFrom(''); setTo(''); }}>
+              Clear dates
+            </button>
+          )}
         </div>
       )}
 
@@ -134,8 +164,8 @@ function BillsList() {
         <ListSkeleton />
       ) : empty ? (
         <EmptyState
-          title={tab === 'todo' && !debounced ? 'All bills are checked' : 'No bills found'}
-          body={tab === 'todo' && !debounced ? 'Scan a new bill when the site sends one.' : 'Try another search or tab.'}
+          title={tab === 'todo' && !debounced && !from && !to ? 'All bills are checked' : 'No bills found'}
+          body={tab === 'todo' && !debounced && !from && !to ? 'Scan a new bill when the site sends one.' : 'Try another search, tab or dates.'}
           action={can('upload') ? <Link href="/scan" className="btn-primary">{t('scanBill')}</Link> : undefined}
         />
       ) : (
@@ -166,6 +196,7 @@ function BillsList() {
                     <p className="truncate text-xs text-ink-muted">
                       {[b.billNo && `Bill ${b.billNo}`, b.billDate && new Date(b.billDate).toLocaleDateString('en-IN'), b.site, b.path && PATH_LABEL[b.path]].filter(Boolean).join(' · ')}
                     </p>
+                    <p className="truncate text-xs text-ink-faint">{b.file.originalName}</p>
                   </div>
                   <div className="shrink-0 text-right">
                     <Money value={b.grandTotal} className="block text-sm font-semibold" />

@@ -8,10 +8,11 @@ import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { assertDistrict } from '../common/scope';
+import { assertDistrict, districtWhere } from '../common/scope';
 import { DocumentsModule } from '../documents/documents.module';
 import { DocumentsService } from '../documents/documents.service';
 import { Report, reportHtml, reportXlsx } from '../reports/report-output';
+import { stockDetailRows, stockDetailsXlsx } from './stock-details';
 
 /** Same item, however it was typed: "TMT Bar  12mm" and "tmt bar 12mm" share one stock line (per unit). */
 export function stockKey(item: string, unit?: string | null) {
@@ -283,13 +284,38 @@ export class StockController {
     res.send(buf);
   }
 
+  /**
+   * Stock details in the client's sheet layout: one tab per site and financial year.
+   * ?siteId= for one site, or leave it out for every site the user may see; ?from= / ?to= (bill date), ?fy=26-27.
+   */
+  @Get('details.xlsx')
+  async details(@CurrentUser() u: AuthUser, @Query() q: { siteId?: string; fy?: string; from?: string; to?: string }, @Res() res: Response) {
+    const fy = q.fy && /^\d{2}-\d{2}$/.test(q.fy) ? q.fy : null;
+    const from = isoDay(q.from), to = isoDay(q.to);
+    if (from && to && from > to) throw fail.bad('The "from" date is after the "to" date.', 'Pick a "from" date on or before the "to" date.');
+    const site = q.siteId ? await this.site(u, q.siteId) : null;
+    const where = site ? { siteId: site.id } : districtWhere(u);
+    const rows = await stockDetailRows(this.prisma, where, from, to);
+    const buf = await stockDetailsXlsx({ rows, fy, emptySite: site ? site.name.toUpperCase() : 'ALL SITES' });
+    await this.audit.log(u, 'EXPORT', 'Stock', site?.id ?? 'all', null, { format: 'stock-details-xlsx', fy, from, to });
+    const label = site ? site.name.replace(/[^\w -]+/g, '_') : 'All sites';
+    const span = from || to ? ` ${from ?? '…'} to ${to ?? '…'}` : '';
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="NEW STOCK DETAILS- ${label}${span}.xlsx"`);
+    res.send(buf);
+  }
+
   @Get('report.pdf')
   async pdf(@CurrentUser() u: AuthUser, @Query() q: { siteId?: string; from?: string; to?: string; item?: string }, @Res() res: Response) {
     const { site, report } = await this.report(u, q);
     const entity = await this.prisma.entity.findUniqueOrThrow({ where: { id: site.district.entityId } });
     const cfg = (await this.docs.templateFor(entity.id)).config;
     const lh = await this.docs.letterhead(entity, cfg, site.district as any);
-    const pdf = await this.docs.renderPdf(reportHtml(report, lh, cfg), `Stock register · ${site.name}`, { landscape: true });
+    // Settings › PDF fields › Stock register: columns of the statement, and whether the movements table prints
+    const f = (await this.docs.pdfFields()).stock;
+    const [statement, ...rest] = report.tables;
+    const shown = { ...report, tables: [{ ...statement, columns: statement.columns.filter((c) => f[c.key] !== false) }, ...(f.movements ? rest : [])] };
+    const pdf = await this.docs.renderPdf(reportHtml(shown, lh, cfg), `Stock register · ${site.name}`, { landscape: true });
     await this.audit.log(u, 'EXPORT', 'Stock', site.id, null, { format: 'pdf', filter: q });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="Stock-${site.name.replace(/[^\w-]+/g, '_')}-${toLocalIso(new Date())}.pdf"`);

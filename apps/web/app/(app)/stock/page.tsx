@@ -74,8 +74,9 @@ function StockRegister() {
         title="Stock register"
         subtitle="What came in (approved orders), what was given out, and what is left at each site."
         actions={
-          siteId && (
-            <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
+            {siteId && (
+              <>
               {canIssue && (
                 <Button onClick={() => setIssuing(true)} disabled={!inStock.length}>
                   <PackageMinus className="h-4 w-4" /> Issue items
@@ -87,8 +88,16 @@ function StockRegister() {
               <a className="btn-secondary min-h-[44px]" href={`/api/stock/export.xlsx?${qs(filter)}`}>
                 <FileSpreadsheet className="h-4 w-4" /> Excel
               </a>
-            </div>
-          )
+              </>
+            )}
+            <a
+              className="btn-secondary min-h-[44px]"
+              href={`/api/stock/details.xlsx?${qs({ siteId, from, to })}`}
+              title={siteId ? 'Every item bought at this site, for the dates chosen' : 'Every item bought at all sites, for the dates chosen'}
+            >
+              <FileSpreadsheet className="h-4 w-4" /> {siteId ? 'Stock details' : 'Stock details, all sites'}
+            </a>
+          </div>
         }
       />
 
@@ -108,7 +117,7 @@ function StockRegister() {
       </section>
 
       {!siteId ? (
-        <EmptyState title="Pick a site" body="The stock register is kept per site." />
+        <EmptyState title="Pick a site" body="The stock register is kept per site. To download what arrived at every site, choose the dates and tap “Stock details, all sites”." />
       ) : error ? (
         <EmptyState title="Could not load the stock" body={error.message} />
       ) : isLoading && !data ? (

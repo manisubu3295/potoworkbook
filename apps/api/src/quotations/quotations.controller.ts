@@ -52,16 +52,17 @@ export class QuotationsController {
   @Get('purchases/:billId/quotations')
   async state(@CurrentUser() u: AuthUser, @Param('billId') billId: string) {
     const b = await this.purchaseBill(u, billId);
-    const [entityQ, vendorQ, requests, entities, site, order, estimateRows] = await Promise.all([
+    const [entityQ, vendorQ, requests, entities, site, order, estimateRows, quotationFiles] = await Promise.all([
       this.prisma.quotation.findUnique({ where: { billId } }),
       this.prisma.bill.findMany({ where: { forBillId: billId, kind: 'QUOTATION' }, orderBy: { createdAt: 'asc' } }),
       this.prisma.quotationRequest.findMany({ where: { billId }, orderBy: { createdAt: 'desc' } }),
       this.prisma.entity.findMany({ where: { active: true }, select: { id: true, name: true, shortCode: true, gstin: true } }),
       this.prisma.site.findUnique({ where: { id: b.siteId }, select: { id: true, name: true } }),
       b.orderId ? this.prisma.order.findUnique({ where: { id: b.orderId }, select: { id: true, type: true, status: true, number: true, seqId: true } }) : null,
-      this.prisma.estimate.findMany({ where: { billId }, orderBy: { createdAt: 'asc' }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true, content: true } }),
+      this.prisma.estimate.findMany({ where: { OR: [{ billId }, ...(b.orderId ? [{ orderId: b.orderId }] : [])] }, orderBy: { createdAt: 'asc' }, select: { id: true, number: true, title: true, grandTotal: true, createdAt: true, content: true } }),
+      this.prisma.sourceFile.findMany({ where: { forBillId: billId, kind: 'QUOTATION' }, select: { id: true, originalName: true, progress: true, status: true } }),
     ]);
-    const pendingFiles = await this.prisma.sourceFile.findMany({ where: { forBillId: billId, status: { in: ['UPLOADED', 'EXTRACTING'] } }, select: { id: true, originalName: true, progress: true } });
+    const pendingFiles = quotationFiles.filter((file) => file.status === 'UPLOADED' || file.status === 'EXTRACTING');
     const reviewedVendor = vendorQ.filter((q) => q.status === 'REVIEWED' || q.status === 'PO_CREATED').length;
     const issuedEntity = entityQ?.status === 'ISSUED' ? 1 : 0;
     return {
@@ -99,7 +100,7 @@ export class QuotationsController {
         entityQuotations: issuedEntity,
         internalEstimates: estimateRows.length,
       },
-      comparisonAvailable: reviewedVendor + issuedEntity >= 2,
+      comparisonAvailable: vendorQ.length + (entityQ ? 1 : 0) + estimateRows.length + quotationFiles.filter((file) => !vendorQ.some((quotation) => quotation.fileId === file.id)).length >= 2,
     };
   }
 
@@ -297,7 +298,7 @@ export class QuotationsController {
   async updateQuotation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { content: any }) {
     const q = await this.loadQuotation(u, id);
     if (q.status !== 'DRAFT') throw fail.bad('An issued quotation cannot be changed.', 'Cancel it and make a new one if something is wrong.');
-    if (u.role === 'VIEWER' || (!isAdmin(u) && q.createdById !== u.id)) throw fail.forbidden('You can edit only your own draft quotations.');
+    if (u.role === 'VIEWER' || (!isAdmin(u) && q.createdById !== u.id)) throw fail.forbidden('You can edit only your own quotations.');
     const content = sanitizeQuotationContent(body.content, q.content as unknown as EntityQuotationContent);
     const t = contentTotals(content);
     const r = await this.prisma.quotation.update({
@@ -432,7 +433,7 @@ export class QuotationsController {
   async comparison(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Res() res: Response) {
     await this.purchaseBill(u, billId);
     const c = await buildComparison(this.prisma, this.docs, billId);
-    if (!c) throw fail.bad('A comparison needs at least two quotations.', 'Upload the quotations you received from stores.');
+    if (!c) throw fail.bad('A comparison needs at least two quotations.', 'Create or upload another quotation.');
     const pdf = await this.docs.renderPdf(c.html, `Comparison · ${c.siteName}`);
     await this.audit.log(u, 'EXPORT', 'Bill', billId, null, { format: 'comparison-pdf', quotations: c.rows.length });
     res.setHeader('Content-Type', 'application/pdf');
