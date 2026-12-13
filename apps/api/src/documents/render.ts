@@ -355,6 +355,24 @@ export interface ComparisonRow {
   amount: number | null;
   flags: string[];
   statusLabel?: string;
+  /** the quotation's own lines, to show its rate against each item */
+  lines?: { description?: string | null; rate?: number | null }[];
+}
+
+const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/** Each quotation's rate for each item: same description first (in order), else the same position. */
+function itemRates(items: { description: string }[], row: ComparisonRow): (number | null)[] {
+  const lines = (row.lines ?? []).filter((l) => String(l.description ?? '').trim());
+  const used = new Set<number>();
+  return items.map((it, i) => {
+    let j = lines.findIndex((l, k) => !used.has(k) && norm(l.description) === norm(it.description));
+    if (j < 0 && lines.length === items.length && !used.has(i)) j = i;
+    if (j < 0) return null;
+    used.add(j);
+    const r = lines[j].rate;
+    return r == null || !Number.isFinite(Number(r)) ? null : Number(r);
+  });
 }
 
 /**
@@ -382,18 +400,25 @@ export function renderComparisonHtml(o: {
   const tables = groups.map((group) => {
     const n = group.length;
     const blanks = group.map(() => '<td></td>').join('');
+    const rates = group.map((row) => itemRates(o.items, row));
+    const rateCells = (i: number) => {
+      const vals = rates.map((r) => r[i]);
+      const known = vals.filter((v): v is number => v != null);
+      const low = known.length > 1 ? Math.min(...known) : null;
+      return vals.map((v) => `<td class="r${v != null && v === low ? ' low' : ''}">${v == null ? '' : money(v)}</td>`).join('');
+    };
     const rowsHtml = o.items.length
-      ? o.items.map((it, i) => `<tr><td class="c">${i + 1}</td><td>${esc(it.description)}</td><td class="c">${esc(qty(it))}</td>${blanks}</tr>`).join('')
+      ? o.items.map((it, i) => `<tr><td class="c">${i + 1}</td><td>${esc(it.description)}</td><td class="c">${esc(qty(it))}</td>${rateCells(i)}</tr>`).join('')
       : `<tr><td class="c">1</td><td>As per list attached</td><td></td>${blanks}</tr>`;
     return `<table class="comparison"><thead>
 <tr><td class="h1" colspan="${3 + n}" style="color:${th.primary}">${esc(o.heading.toUpperCase())}</td></tr>
 <tr><td class="h2" colspan="${3 + n}">Rate Comparison Statement</td></tr>
 <tr><td colspan="3">Indent No: ${esc(o.indentNo ?? '')}</td><td colspan="${n}" class="r">Date: ${esc(displayDate(o.preparedOn))}</td></tr>
-<tr><td colspan="3">Indent Date: ${o.indentDate ? esc(displayDate(o.indentDate)) : ''}<br>Department: ${esc(o.department ?? '')}</td><td colspan="${n}" class="c">Quotations</td></tr>
+<tr><td colspan="3">Indent Date: ${o.indentDate ? esc(displayDate(o.indentDate)) : ''}<br>Department: ${esc(o.department ?? '')}</td><td colspan="${n}" class="c">Quotations (rate per unit, &#8377;)</td></tr>
 <tr><th style="width:7%">SL.NO</th><th>Item Description</th><th style="width:10%">Qty</th>${group.map((row) => `<th style="width:${Math.round(42 / n)}%" class="party">${esc(row.party)}${row.statusLabel ? `<br><span class="flag">${esc(row.statusLabel)}</span>` : ''}${row.number ? `<br><span class="flag">${esc(row.number)}</span>` : ''}${row.date ? `<br><span class="flag">${esc(displayDate(row.date))}</span>` : ''}</th>`).join('')}</tr>
 </thead><tbody>
 ${rowsHtml}
-<tr class="tot"><td></td><td>${o.items.length ? 'As per list attached' : ''}</td><td></td>${group.map((row) => `<td class="r${row === lowest ? ' low' : ''}">${row.amount == null ? '&mdash;' : money(row.amount)}</td>`).join('')}</tr>
+<tr class="tot"><td></td><td>${o.items.length ? 'Total (as quoted)' : ''}</td><td></td>${group.map((row) => `<td class="r${row === lowest ? ' low' : ''}">${row.amount == null ? '&mdash;' : money(row.amount)}</td>`).join('')}</tr>
 </tbody></table>`;
   }).join('');
   const flags = o.rows.flatMap((r) => r.flags.map((f) => `${r.party}: ${f}`));

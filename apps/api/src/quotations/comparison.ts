@@ -44,14 +44,15 @@ export async function buildComparison(prisma: PrismaService, docs: DocumentsServ
     amount: q.grandTotal == null ? null : Number(q.grandTotal),
     flags: vendorFlags(q as any, b as any),
     statusLabel: q.status === 'REVIEWED' || q.status === 'PO_CREATED' ? undefined : 'NEEDS REVIEW',
+    lines: (q.data as any)?.lines ?? [],
   }));
   if (entityQ) {
     const issuer = await prisma.entity.findUniqueOrThrow({ where: { id: entityQ.issuerEntityId } });
-    rows.push({ source: 'App quotation', party: issuer.name, gstin: issuer.gstin, number: entityQ.number, date: toLocalIso(entityQ.docDate), amount: Number(entityQ.grandTotal), flags: [], statusLabel: entityQ.status === 'CANCELLED' ? 'CANCELLED' : undefined });
+    rows.push({ source: 'App quotation', party: issuer.name, gstin: issuer.gstin, number: entityQ.number, date: toLocalIso(entityQ.docDate), amount: Number(entityQ.grandTotal), flags: [], lines: (entityQ.content as any)?.lines ?? [], statusLabel: entityQ.status === 'CANCELLED' ? 'CANCELLED' : undefined });
   }
   for (const estimate of estimates) {
     const content = estimate.content as any;
-    rows.push({ source: 'App quotation', party: content?.sourceShop?.name || content?.header?.orgName || 'Quotation', number: estimate.number, date: estimateDateOf(estimate), amount: Number(estimate.grandTotal), flags: [] });
+    rows.push({ source: 'App quotation', party: content?.sourceShop?.name || content?.header?.orgName || 'Quotation', number: estimate.number, date: estimateDateOf(estimate), amount: Number(estimate.grandTotal), flags: [], lines: content?.lines ?? [] });
   }
   for (const file of quotationFiles) {
     if (!vendorQ.some((quotation) => quotation.fileId === file.id)) rows.push({ source: 'Uploaded quotation', party: file.originalName, amount: null, flags: [], statusLabel: file.status === 'FAILED' ? 'READ FAILED' : file.status === 'DONE' ? 'NO EXTRACTED DATA' : 'PROCESSING' });

@@ -84,10 +84,15 @@ export class EstimateController {
     return { e, o: null };
   }
 
-  private async sourceShop(siteId: string, name: unknown) {
+  private async sourceShop(siteId: string, name: unknown, billId?: string | null) {
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 300) throw fail.bad('Select a valid shop reference.');
     const assigned = await this.prisma.siteVendor.findFirst({ where: { siteId, vendor: { active: true, name: { equals: name.trim(), mode: 'insensitive' } } }, select: { vendor: { select: { name: true, address: true, gstin: true } } } });
     if (assigned) return assigned.vendor;
+    if (billId) {
+      const bill = await this.prisma.bill.findUnique({ where: { id: billId } });
+      const scannedShop = bill && scannedShopFromBill(bill);
+      if (scannedShop?.name && scannedShop.name.localeCompare(name.trim(), undefined, { sensitivity: 'accent' }) === 0) return scannedShop;
+    }
     throw fail.bad('That shop is not in this site’s Vendor Master. Add it to the site’s Shop master first.');
   }
 
@@ -114,8 +119,8 @@ export class EstimateController {
       roundToRupee: d.roundToRupee !== false,
     }, null, pct);
     content.to = siteRecipient(site);
-    if (b.vendorName || d.header?.vendorName) content.sourceShop = { name: b.vendorName || d.header.vendorName, address: d.header?.vendorAddress ?? null };
-    if (body.sourceShopName) content.sourceShop = await this.sourceShop(b.siteId, body.sourceShopName);
+    content.sourceShop = scannedShopFromBill(b);
+    if (body.sourceShopName) content.sourceShop = await this.sourceShop(b.siteId, body.sourceShopName, billId);
     if (b.billDate) content.estimateDate = toLocalIso(new Date(new Date(b.billDate).getTime() - 5 * 24 * 60 * 60 * 1000));
     return this.save(u, content, { entityId: b.entityId, districtId: b.districtId, siteId: b.siteId, billId, orderId: order?.id ?? null });
   }
@@ -127,14 +132,19 @@ export class EstimateController {
     const pct = marginOf(body.marginPct);
     const o = await this.order(u, orderId);
     if (o.status === 'CANCELLED') throw fail.bad('This order is cancelled.');
-    if ((await this.prisma.estimate.count({ where: { OR: [{ orderId }, ...(o.billId ? [{ billId: o.billId }] : [])] } })) >= MAX_PER_PURCHASE)
+    const existingEstimates = await this.prisma.estimate.count({ where: { OR: [{ orderId }, ...(o.billId ? [{ billId: o.billId }] : [])] } });
+    if (existingEstimates >= MAX_PER_PURCHASE)
       throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`, 'Open one of them and change its rates instead.');
     const site = await this.prisma.site.findUniqueOrThrow({ where: { id: o.siteId }, include: { district: { include: { entity: true } } } });
     const c = o.content as unknown as OrderContent;
     const content = estimateContent(site, body.title, { lines: (c.lines ?? []).map((l) => ({ ...l })), charges: c.charges ?? [], supplyType: c.supplyType, overrides: c.overrides, roundToRupee: c.roundToRupee }, c.subject ?? null, pct);
     content.to = siteRecipient(site);
     if (o.billId && c.vendor?.name) content.sourceShop = { name: c.vendor.name, address: c.vendor.address ?? null };
-    if (body.sourceShopName) content.sourceShop = await this.sourceShop(o.siteId, body.sourceShopName);
+    if (existingEstimates === 0 && o.billId) {
+      const bill = await this.prisma.bill.findUnique({ where: { id: o.billId } });
+      if (bill) content.sourceShop = scannedShopFromBill(bill);
+    }
+    if (body.sourceShopName) content.sourceShop = await this.sourceShop(o.siteId, body.sourceShopName, o.billId);
     if (o.billDate) content.estimateDate = toLocalIso(new Date(new Date(o.billDate).getTime() - 5 * 24 * 60 * 60 * 1000));
     return this.save(u, content, { entityId: o.entityId, districtId: o.districtId, siteId: o.siteId, billId: o.billId, orderId });
   }
@@ -179,11 +189,18 @@ export class EstimateController {
     const header = owner ? await defaultEstimateHeader(this.prisma, this.docs, this.settings, owner.entityId, owner.districtId, owner.siteId) : null;
     const site = owner ? await this.prisma.site.findUniqueOrThrow({ where: { id: owner.siteId }, include: { district: { include: { entity: true } } } }) : null;
     const billId = e.billId ?? o?.billId;
+    const linkedBill = billId ? await this.prisma.bill.findUnique({ where: { id: billId } }) : null;
+    const sourceShopSuggestion = linkedBill ? scannedShopFromBill(linkedBill) : null;
+    const savedShop = (e.content as any)?.sourceShop;
+    const firstEstimate = await this.prisma.estimate.findFirst({ where: e.billId ? { billId: e.billId } : { orderId: e.orderId ?? undefined }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } });
+    const displayedShop = firstEstimate?.id === e.id && sourceShopSuggestion ? sourceShopSuggestion : savedShop ?? sourceShopSuggestion;
     const assigned = owner ? await this.prisma.siteVendor.findMany({ where: { siteId: owner.siteId, vendor: { active: true } }, select: { vendor: { select: { name: true, address: true, gstin: true } } }, orderBy: { vendor: { name: 'asc' } } }) : [];
     const shops = new Map<string, { name: string; address: string | null; gstin: string | null }>();
     for (const { vendor } of assigned) shops.set(vendor.name.trim().toLocaleLowerCase(), vendor);
+    for (const shop of [savedShop, sourceShopSuggestion]) if (shop?.name?.trim()) shops.set(shop.name.trim().toLocaleLowerCase(), shop);
     return {
       ...e,
+      content: displayedShop ? { ...(e.content as any), sourceShop: displayedShop } : e.content,
       defaultHeader: header,
       defaultRecipient: site ? siteRecipient(site) : null,
       shops: [...shops.values()],
@@ -211,7 +228,7 @@ export class EstimateController {
     const owner = o ?? (e.billId ? await this.prisma.bill.findUniqueOrThrow({ where: { id: e.billId } }) : null);
     if (content.sourceShop?.name?.trim()) {
       if (!owner) throw fail.bad('The quotation has no site for its shop master.');
-      content.sourceShop = await this.sourceShop(owner.siteId, content.sourceShop.name);
+      content.sourceShop = await this.sourceShop(owner.siteId, content.sourceShop.name, o?.billId ?? e.billId);
     } else content.sourceShop = null;
     const made = toLocalIso(e.createdAt);
     const asked = body.content?.estimateDate !== undefined ? body.content.estimateDate : (prev as any).estimateDate;
@@ -285,7 +302,12 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   ]);
   const cfg = (await docs.templateFor(owner.entityId)).config;
   const c = e.content as unknown as EntityQuotationContent;
-  const sourceShopName = c.sourceShop?.name?.trim();
+  const sourceBillId = e.billId ?? o?.billId;
+  const sourceBill = sourceBillId ? await prisma.bill.findUnique({ where: { id: sourceBillId } }) : null;
+  const firstEstimate = await prisma.estimate.findFirst({ where: e.billId ? { billId: e.billId } : { orderId: e.orderId ?? undefined }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } });
+  const scannedShop = sourceBill ? scannedShopFromBill(sourceBill) : null;
+  const sourceShop = firstEstimate?.id === e.id && scannedShop ? scannedShop : c.sourceShop ?? scannedShop;
+  const sourceShopName = sourceShop?.name?.trim();
   const shopMaster = sourceShopName
     ? await prisma.siteVendor.findFirst({ where: { siteId: owner.siteId, vendor: { name: { equals: sourceShopName, mode: 'insensitive' } } }, select: { vendor: { select: { gstin: true } } } })
     : null;
@@ -298,9 +320,9 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
         select: { vendorGstin: true },
       })
     : null;
-  const shopGstin = c.sourceShop?.gstin || shopMaster?.vendor.gstin || vendorMaster?.gstin || linkedBill?.vendorGstin || null;
-  const h = c.sourceShop?.name?.trim()
-    ? { orgName: c.sourceShop.name, address: c.sourceShop.address ?? null, trustLine: null, phones: null, email: null, gstin: shopGstin }
+  const shopGstin = sourceShop?.gstin || shopMaster?.vendor.gstin || vendorMaster?.gstin || linkedBill?.vendorGstin || null;
+  const h = sourceShop?.name?.trim()
+    ? { orgName: sourceShop.name, address: sourceShop.address ?? null, trustLine: null, phones: null, email: null, gstin: shopGstin }
     : c.header?.orgName || c.header?.address ? c.header : await defaultEstimateHeader(prisma, docs, new SettingsService(prisma as any), owner.entityId, owner.districtId, owner.siteId);
   const lh = { orgName: h!.orgName || entity.name, trustLine: h!.trustLine, address: h!.address, phones: h!.phones, email: h!.email, gstin: h!.gstin, logoDataUrl: null };
   const totals = estimateTotals(c);
@@ -332,6 +354,18 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   const num = e.number ?? 'Quotation';
   return { html: renderDocumentHtml({ ...doc, fields: (await docs.pdfFields()).quotation }), fileName: `Quotation-${num.replace(/[^\w-]+/g, '_')}.pdf`, footer: `Quotation ${num}` };
 }
+
+function scannedShopFromBill(bill: { vendorName: string | null; vendorGstin: string | null; data: unknown }) {
+  const header = (bill.data as any)?.header ?? {};
+  const name = header.vendorName || bill.vendorName;
+  if (!name?.trim()) return null;
+  return {
+    name: String(name).trim(),
+    address: header.vendorAddress ?? null,
+    gstin: header.vendorGstin || bill.vendorGstin || null,
+  };
+}
+
 
 /** Header new estimates start with: the saved default for the organisation, else its letterhead details. */
 export async function defaultEstimateHeader(prisma: PrismaService, docs: DocumentsService, settings: SettingsService, entityId: string, districtId: string, siteId: string) {

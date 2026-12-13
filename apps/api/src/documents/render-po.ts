@@ -26,7 +26,6 @@ export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null; i
     up(d.party.address),
     d.party.gstin ? `GSTIN: ${esc(d.party.gstin)}` : null,
     d.party.phone ? `PH: ${esc(d.party.phone)}` : null,
-    `<span class="pd">${d.kind === 'WO' ? 'WO' : 'PO'} DATE : <b>${esc(displayDate(d.docDate))}</b></span>`,
   ]);
   // "AMRITA VIDYALAYAM - <SITE NAME>"; the indent number and date are not printed here.
   const siteName = (d.location ?? '').trim().replace(/^amrita\s+vidyalayam\s*[-–]?\s*/i, '');
