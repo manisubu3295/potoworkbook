@@ -103,7 +103,7 @@ export function renderDocumentHtml(d: RenderDoc): string {
   const on = (k: string) => (d.fields && k in d.fields ? d.fields[k] : (t.columns as any)[k] ?? true);
   const estimateColumns = ['serial', 'description', 'hsn', 'unit', 'qty', 'rate', 'amount'];
   const cols = COLS.filter((c) => d.kind === 'ESTIMATE'
-    ? estimateColumns.includes(c.key)
+    ? estimateColumns.includes(c.key) || (d.includeGst === true && c.key === 'gstRate')
     : c.key === 'description' || c.key === 'amount' || on(c.key));
   const amountCol = cols.findIndex((c) => c.key === 'amount');
   const spanBeforeAmount = amountCol >= 0 ? amountCol : cols.length - 1;
