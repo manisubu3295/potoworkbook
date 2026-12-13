@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Put, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Prisma } from '@prisma/client';
+import { randomInt } from 'node:crypto';
 import {
   amountMismatches,
   applyMargin,
@@ -8,7 +9,6 @@ import {
   displayDate,
   EntityQuotationContent,
   financialYear,
-  formatDocNumber,
   quotationGateOk,
   toLocalIso,
   uniformMarkup,
@@ -309,19 +309,19 @@ export class QuotationsController {
     return { ok: true, totals: t, updatedAt: r.updatedAt };
   }
 
-  private async allocateQt(tx: Tx, entityId: string, date: Date) {
-    const entity = await tx.entity.findUniqueOrThrow({ where: { id: entityId } });
-    const pk = `FY${financialYear(date).label}`;
-    await tx.$executeRaw`
-      INSERT INTO "EntitySequence" ("id", "entityId", "docType", "periodKey", "nextValue", "highestIssued", "updatedAt")
-      VALUES (${'es_' + entityId + '_QT_' + pk}, ${entityId}, 'QT', ${pk}, 1, 0, now())
-      ON CONFLICT DO NOTHING`;
-    const rows = await tx.$queryRaw<{ id: string; nextValue: number; highestIssued: number }[]>`
-      SELECT "id", "nextValue", "highestIssued" FROM "EntitySequence"
-      WHERE "entityId" = ${entityId} AND "docType" = 'QT' AND "periodKey" = ${pk} FOR UPDATE`;
-    const seq = Math.max(rows[0].nextValue, rows[0].highestIssued + 1);
-    await tx.entitySequence.update({ where: { id: rows[0].id }, data: { nextValue: seq + 1, highestIssued: seq } });
-    return formatDocNumber({ pattern: entity.qtPattern, entityCode: entity.shortCode, districtCode: '', docType: 'QT' as any, seq, padWidth: 4, date, separator: entity.separator as any });
+  private async allocateQt(tx: Tx, date: Date) {
+    // QT references use one of three styles with random-width digits, never a sequence.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('issued-quotation-random-number'))`;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const style = randomInt(3);
+      const digits = style === 0 ? String(randomInt(1000, 10000)) : style === 1 ? String(randomInt(100, 1000)) : String(randomInt(10, 100));
+      const number = style === 0
+        ? `QT-${toLocalIso(date).replace(/-/g, '')}-${digits}`
+        : style === 1 ? `QT-${digits}` : `${digits}/Q`;
+      const existing = await tx.quotation.findFirst({ where: { number }, select: { id: true } });
+      if (!existing) return number;
+    }
+    throw fail.bad('A quotation number could not be allocated. Please try again.');
   }
 
   /** Issue: numbered by the issuing entity; the date stays the real creation date. */
@@ -334,7 +334,7 @@ export class QuotationsController {
     const c = q.content as unknown as EntityQuotationContent;
     if (!c.lines?.length || c.lines.some((l) => !l.description?.trim())) throw fail.bad('Every line needs a description.', 'Fill in the items, then issue.');
     const number = await this.prisma.$transaction(async (tx) => {
-      const num = await this.allocateQt(tx, q.issuerEntityId, q.docDate);
+      const num = await this.allocateQt(tx, q.docDate);
       await tx.quotation.update({ where: { id }, data: { status: 'ISSUED', number: num, issuedById: u.id, issuedAt: new Date() } });
       await this.audit.log(u, 'ISSUE', 'Quotation', id, { status: 'DRAFT' }, { status: 'ISSUED', number: num }, tx);
       return num;

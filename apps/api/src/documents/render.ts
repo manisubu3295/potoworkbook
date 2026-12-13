@@ -332,7 +332,7 @@ ${d.period ? `<div class="refline"><b>Period:</b> ${esc(d.period)}</div>` : ''}
   <tbody>
     ${d.lines.map((l, i) => `<tr>${cols.map((c) => `<td class="${c.cls ?? ''}">${c.cell(l, i, d.totals.lineAmounts[i])}</td>`).join('')}</tr>`).join('')}
     ${sumRow('Total of items', money(d.totals.itemsTotal))}
-    ${d.charges.map((c) => sumRow(esc(c.label) + (c.taxable ? '' : ' (no GST)'), money(c.amount))).join('')}
+    ${d.charges.map((c) => sumRow(esc(c.label) + (c.taxable || (d.kind === 'ESTIMATE' && !d.includeGst) ? '' : ' (no GST)'), money(c.amount))).join('')}
     ${taxRows}
     ${d.totals.roundOff ? sumRow('Round off', money(d.totals.roundOff)) : ''}
     ${sumRow(`Grand total${d.totals.overridden.includes('grandTotal') ? ' &#128274;' : ''}`, '&#8377; ' + money(d.totals.grandTotal), true)}

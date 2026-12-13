@@ -123,7 +123,7 @@ export function sanitizeQuotationContent(c: any, prev: EntityQuotationContent): 
     title: String(c.title ?? prev.title ?? 'QUOTATION').slice(0, 120),
     header: estimateHeader(c.header),
     to: party(c.to),
-    sourceShop: c.sourceShop ? { name: String(c.sourceShop.name ?? '').slice(0, 300), address: str(c.sourceShop.address, 1000) } : null,
+    sourceShop: c.sourceShop ? { name: String(c.sourceShop.name ?? '').slice(0, 300), address: str(c.sourceShop.address, 1000), gstin: str(c.sourceShop.gstin, 15)?.toUpperCase() ?? null } : null,
     includeGst: c.includeGst === true,
     ...(Number.isInteger(prev.draftLayout) && prev.draftLayout! >= 0 && prev.draftLayout! < 10 ? { draftLayout: prev.draftLayout } : {}),
     subject: str(c.subject, 500),

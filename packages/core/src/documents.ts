@@ -76,7 +76,7 @@ export interface EntityQuotationContent {
   header?: EstimateHeader | null;
   /** Recipient block (the entity that will issue the PO/WO); editable text */
   to: { name: string; address?: string | null; gstin?: string | null };
-  sourceShop?: { name: string; address?: string | null } | null;
+  sourceShop?: { name: string; address?: string | null; gstin?: string | null } | null;
   /** GST is omitted from quotation totals and printout unless explicitly included. */
   includeGst?: boolean;
   /** Saved selection from the ten reusable quotation designs. */

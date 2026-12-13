@@ -25,7 +25,7 @@ interface EstimateResponse {
   billId: string | null;
   defaultHeader: EstimateHeader | null;
   defaultRecipient: { name: string; address: string | null } | null;
-  shops: { name: string; address: string | null }[];
+  shops: { name: string; address: string | null; gstin: string | null }[];
 }
 
 export default function EstimatePage() {
@@ -74,7 +74,7 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
   const totals = totalsOf((c.includeGst === true ? c : {
     ...c,
     lines: (c.lines ?? []).map((line) => ({ ...line, gstRate: null })),
-    charges: (c.charges ?? []).map((charge) => ({ ...charge, taxable: false })),
+    charges: (c.charges ?? []).filter((charge) => !/\bTCS\b/i.test(charge.label)).map((charge) => ({ ...charge, taxable: false })),
   }) as any);
   const orderNo = e.order ? (e.order.number ? `${e.order.number}${e.order.revision ? `-R${e.order.revision}` : ''}` : `the ${e.order.type} draft`) : 'the purchase';
   const back = e.order ? `/orders/${e.order.id}` : `/purchases/${e.billId}`;
@@ -136,6 +136,9 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
             </div>
             <Field label="Shop address" className="sm:col-span-2">
               <textarea className="input min-h-[56px]" value={c.sourceShop?.address ?? ''} readOnly={!editable} onChange={(ev) => setC({ sourceShop: { ...c.sourceShop, name: c.sourceShop?.name ?? '', address: ev.target.value || null } })} />
+            </Field>
+            <Field label="Shop GSTIN">
+              <input className="input" value={c.sourceShop?.gstin ?? ''} readOnly />
             </Field>
             <Field label="For" className="sm:col-span-2">
               <input className="input" value={c.to?.name ?? ''} readOnly={!editable} onChange={(ev) => setC({ to: { ...c.to, name: ev.target.value } })} />

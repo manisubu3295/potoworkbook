@@ -100,7 +100,7 @@ The app does not make quotations in a vendor's name, backdate any document, or m
 - Integrity rules (spec section 9) are enforced on the server and are not configurable.
 - The client's workflow (year, then site, then PO or WO) is the main navigation. The order list, approvals and bills lists remain for office-wide views.
 - A site's addresses are copied onto each order when it is made, so changing the site later never changes an approved PDF.
-- Quotation numbers come from a separate series per issuing organisation and financial year (`{ENTITY}/QT/{FY}/{SEQ}` by default, editable per organisation).
+- Issued organisation quotation numbers use a random value in one of three styles: `QT-YYYYMMDD-####` (four digits), `QT-###` (three digits), or `##/Q` (two digits). They do not follow a sequence.
 - Dates on documents are the calendar day in India (IST), whatever the server's clock zone.
 - PDFs are rendered by headless Chromium (`CHROMIUM_PATH`; the Docker image provides it).
 

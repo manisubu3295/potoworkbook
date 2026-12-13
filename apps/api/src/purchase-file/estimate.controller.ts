@@ -30,7 +30,8 @@ function estimateTotals(content: EntityQuotationContent) {
   return contentTotals({
     ...content,
     lines: (content.lines ?? []).map((line) => ({ ...line, gstRate: null })),
-    charges: (content.charges ?? []).map((charge) => ({ ...charge, taxable: false })),
+    // With GST disabled, ignore TCS charges as well as tax on charges.
+    charges: (content.charges ?? []).filter((charge) => !/\bTCS\b/i.test(charge.label)).map((charge) => ({ ...charge, taxable: false })),
     amountInWords: null,
   });
 }
@@ -85,7 +86,7 @@ export class EstimateController {
 
   private async sourceShop(siteId: string, name: unknown) {
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 300) throw fail.bad('Select a valid shop reference.');
-    const assigned = await this.prisma.siteVendor.findFirst({ where: { siteId, vendor: { active: true, name: { equals: name.trim(), mode: 'insensitive' } } }, select: { vendor: { select: { name: true, address: true } } } });
+    const assigned = await this.prisma.siteVendor.findFirst({ where: { siteId, vendor: { active: true, name: { equals: name.trim(), mode: 'insensitive' } } }, select: { vendor: { select: { name: true, address: true, gstin: true } } } });
     if (assigned) return assigned.vendor;
     throw fail.bad('That shop is not in this site’s Vendor Master. Add it to the site’s Shop master first.');
   }
@@ -178,9 +179,9 @@ export class EstimateController {
     const header = owner ? await defaultEstimateHeader(this.prisma, this.docs, this.settings, owner.entityId, owner.districtId, owner.siteId) : null;
     const site = owner ? await this.prisma.site.findUniqueOrThrow({ where: { id: owner.siteId }, include: { district: { include: { entity: true } } } }) : null;
     const billId = e.billId ?? o?.billId;
-    const assigned = owner ? await this.prisma.siteVendor.findMany({ where: { siteId: owner.siteId, vendor: { active: true } }, select: { vendor: { select: { name: true, address: true } } }, orderBy: { vendor: { name: 'asc' } } }) : [];
-    const shops = new Map<string, { name: string; address: string | null }>();
-    for (const { vendor } of assigned) shops.set(vendor.name.trim().toLocaleLowerCase(), { name: vendor.name, address: vendor.address });
+    const assigned = owner ? await this.prisma.siteVendor.findMany({ where: { siteId: owner.siteId, vendor: { active: true } }, select: { vendor: { select: { name: true, address: true, gstin: true } } }, orderBy: { vendor: { name: 'asc' } } }) : [];
+    const shops = new Map<string, { name: string; address: string | null; gstin: string | null }>();
+    for (const { vendor } of assigned) shops.set(vendor.name.trim().toLocaleLowerCase(), vendor);
     return {
       ...e,
       defaultHeader: header,
@@ -284,8 +285,22 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   ]);
   const cfg = (await docs.templateFor(owner.entityId)).config;
   const c = e.content as unknown as EntityQuotationContent;
+  const sourceShopName = c.sourceShop?.name?.trim();
+  const shopMaster = sourceShopName
+    ? await prisma.siteVendor.findFirst({ where: { siteId: owner.siteId, vendor: { name: { equals: sourceShopName, mode: 'insensitive' } } }, select: { vendor: { select: { gstin: true } } } })
+    : null;
+  const vendorMaster = !shopMaster?.vendor.gstin && sourceShopName
+    ? await prisma.vendor.findFirst({ where: { name: { equals: sourceShopName, mode: 'insensitive' } }, select: { gstin: true } })
+    : null;
+  const linkedBill = sourceShopName && !shopMaster?.vendor.gstin && !vendorMaster?.gstin
+    ? await prisma.bill.findFirst({
+        where: { ...(o ? { orderId: o.id } : { id: e.billId ?? undefined }), vendorName: { equals: sourceShopName, mode: 'insensitive' } },
+        select: { vendorGstin: true },
+      })
+    : null;
+  const shopGstin = c.sourceShop?.gstin || shopMaster?.vendor.gstin || vendorMaster?.gstin || linkedBill?.vendorGstin || null;
   const h = c.sourceShop?.name?.trim()
-    ? { orgName: c.sourceShop.name, address: c.sourceShop.address ?? null, trustLine: null, phones: null, email: null, gstin: null }
+    ? { orgName: c.sourceShop.name, address: c.sourceShop.address ?? null, trustLine: null, phones: null, email: null, gstin: shopGstin }
     : c.header?.orgName || c.header?.address ? c.header : await defaultEstimateHeader(prisma, docs, new SettingsService(prisma as any), owner.entityId, owner.districtId, owner.siteId);
   const lh = { orgName: h!.orgName || entity.name, trustLine: h!.trustLine, address: h!.address, phones: h!.phones, email: h!.email, gstin: h!.gstin, logoDataUrl: null };
   const totals = estimateTotals(c);
@@ -305,7 +320,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
     referenceText: c.referenceText,
     referenceDate: c.referenceDate,
     lines: c.lines ?? [],
-    charges: c.includeGst === true ? c.charges ?? [] : (c.charges ?? []).map((charge) => ({ ...charge, taxable: false })),
+    charges: c.includeGst === true ? c.charges ?? [] : (c.charges ?? []).filter((charge) => !/\bTCS\b/i.test(charge.label)).map((charge) => ({ ...charge, taxable: false })),
     totals,
     amountInWords: c.includeGst === true ? c.amountInWords || totals.amountInWords : totals.amountInWords,
     terms: c.terms ?? [],

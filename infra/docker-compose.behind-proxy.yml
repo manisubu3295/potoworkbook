@@ -1,0 +1,9 @@
+# For a server where another web server (nginx, Apache, another Caddy) already uses ports 80 and 443.
+# Turns off this stack's Caddy and publishes only the web app, on 127.0.0.1:WEB_PORT (default 3100),
+# for the existing web server to proxy to. The API stays internal: the web app forwards /api to it.
+#   docker compose -f infra/docker-compose.prod.yml -f infra/docker-compose.behind-proxy.yml --env-file infra/.env.production up -d --build
+services:
+  caddy:
+    profiles: ["own-https"]
+  web:
+    ports: ["127.0.0.1:${WEB_PORT:-3100}:3000"]

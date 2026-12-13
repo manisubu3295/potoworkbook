@@ -48,7 +48,7 @@ Copy `BACKUP_DIR` to a second place (another server or bucket in India) every da
 
 ```bash
 docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.production exec backup \
-  pg_restore -h postgres -U pow -d pow --clean --if-exists /backups/db-YYYY-MM-DD.dump
+  pg_restore -h postgres -U "$PGUSER" -d "$PGDATABASE" --clean --if-exists /backups/db-YYYY-MM-DD.dump
 ```
 
 ## Security checklist

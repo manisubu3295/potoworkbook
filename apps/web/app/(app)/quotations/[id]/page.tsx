@@ -251,7 +251,7 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
       <ConfirmDialog
         open={confirm === 'issue'}
         title="Issue this quotation?"
-        body={`It gets the next ${q.issuer.shortCode} quotation number and today’s date, and can no longer be edited.`}
+        body="It gets a random number in one of these formats: QT-YYYYMMDD-#### (four digits), QT-### (three digits), or ##/Q (two digits). It also gets today’s date and can no longer be edited."
         confirmLabel="Issue"
         onConfirm={() => act('issue')}
         onClose={() => setConfirm(null)}
