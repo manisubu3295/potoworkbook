@@ -28,9 +28,9 @@ export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null; i
     d.party.phone ? `PH: ${esc(d.party.phone)}` : null,
     `<span class="pd">${d.kind === 'WO' ? 'WO' : 'PO'} DATE : <b>${esc(displayDate(d.docDate))}</b></span>`,
   ]);
-  const indentRef = [d.indentNo ? `Indent No Reference : ${esc(d.indentNo.toUpperCase())}` : '', d.indentDate ? `Indent Date : ${esc(displayDate(d.indentDate))}` : '']
-    .filter(Boolean)
-    .join(' &nbsp;&nbsp; ');
+  // "AMRITA VIDYALAYAM - <SITE NAME>"; the indent number and date are not printed here.
+  const siteName = (d.location ?? '').trim().replace(/^amrita\s+vidyalayam\s*[-–]?\s*/i, '');
+  const indentRef = siteName ? `Indent No Reference : ${esc(`AMRITA VIDYALAYAM - ${siteName}`.toUpperCase())}` : '';
   const F = (k: string) => d.fields?.[k] !== false;
   const billTo = !F('billTo') ? '' : box('BILL TO:', [up(d.billTo?.name), up(d.billTo?.address), d.billTo?.gstin ? `GSTIN: ${esc(d.billTo.gstin)}` : null]);
   const deliver = F('deliverTo') ? box('DELIVER TO:', [up(d.deliverTo)]) : '';
