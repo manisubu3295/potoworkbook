@@ -62,7 +62,7 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
     try {
       if (save.isDirty()) await api(`/quotations/${q.id}`, { method: 'PUT', json: { content: c } });
       const r = await api<any>(`/quotations/${q.id}/${path}`, { method: 'POST', json: body ?? {} });
-      toast.ok(path === 'issue' ? `Issued ${r.number}` : 'Quotation cancelled');
+      toast.ok(path === 'issue' ? `Issued ${r.number}` : 'Quotation deleted');
       if (path === 'cancel' && q.billId) router.push(`/purchases/${q.billId}`);
       else reload();
     } catch (e) {
@@ -106,7 +106,8 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
         </div>
       </div>
       {save.error && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger">{save.error}</p>}
-      {q.status === 'CANCELLED' && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm">Cancelled{q.cancelReason ? `: ${q.cancelReason}` : ''}.</p>}
+      {q.status === 'CANCELLED' && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm">Deleted{q.cancelReason ? `: ${q.cancelReason}` : ''}.</p>}
+      {q.status === 'ISSUED' && editable && <p className="mt-3 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">This quotation is issued. You can still change any section; changes save as you type, the number {q.number} and date stay the same, and every change is kept in the audit log.</p>}
 
       {view === 'preview' ? (
         <div className="card mt-4 overflow-hidden">
@@ -230,9 +231,9 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
             </p>
             <p className="text-lg font-semibold tabular-nums">{inr(totals.grandTotal)}</p>
           </div>
-          {(q.status === 'DRAFT' ? q.canEdit : q.status === 'ISSUED' && can('cancel')) && (
+          {q.status !== 'CANCELLED' && q.canEdit && (
             <Button variant="ghost" className="text-danger" onClick={() => setConfirm('cancel')}>
-              {q.status === 'DRAFT' ? 'Discard' : 'Cancel quotation'}
+              {q.status === 'DRAFT' ? 'Discard' : 'Delete quotation'}
             </Button>
           )}
           {q.status === 'DRAFT' && editable && (
@@ -251,7 +252,7 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
       <ConfirmDialog
         open={confirm === 'issue'}
         title="Issue this quotation?"
-        body="It gets a random number in one of these formats: QT-YYYYMMDD-#### (four digits), QT-### (three digits), or ##/Q (two digits). It also gets today’s date and can no longer be edited."
+        body="It gets a random number in one of these formats: QT-YYYYMMDD-#### (four digits), QT-### (three digits), or ##/Q (two digits). It also gets today’s date. You can still edit or delete it afterwards."
         confirmLabel="Issue"
         onConfirm={() => act('issue')}
         onClose={() => setConfirm(null)}
@@ -259,19 +260,19 @@ function QuotationEditor({ q, reload }: { q: QuotationResponse; reload: () => vo
       <Modal
         open={confirm === 'cancel'}
         onClose={() => setConfirm(null)}
-        title={q.status === 'DRAFT' ? 'Discard this quotation?' : 'Cancel this quotation?'}
+        title={q.status === 'DRAFT' ? 'Discard this quotation?' : 'Delete this quotation?'}
         footer={
           <>
             <Button variant="secondary" onClick={() => setConfirm(null)}>
               Keep
             </Button>
             <Button variant="danger" disabled={reason.trim().length < 3} onClick={() => act('cancel', { reason: reason.trim() })}>
-              {q.status === 'DRAFT' ? 'Discard' : 'Cancel quotation'}
+              {q.status === 'DRAFT' ? 'Discard' : 'Delete quotation'}
             </Button>
           </>
         }
       >
-        <p className="mb-3 text-sm text-ink-muted">The record is kept and marked cancelled{q.number ? '; its number is not reused' : ''}. You can then make a new one for this purchase.</p>
+        <p className="mb-3 text-sm text-ink-muted">It is removed from this purchase{q.number ? `; its number ${q.number} is not reused` : ''}. A copy stays in the audit log. Any order already made is not changed. You can then make a new quotation for this purchase.</p>
         <Field label="Reason">
           <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
         </Field>

@@ -290,14 +290,15 @@ export class QuotationsController {
       to,
       site,
       totals: contentTotals(q.content as any),
-      canEdit: q.status === 'DRAFT' && u.role !== 'VIEWER' && (isAdmin(u) || q.createdById === u.id),
+      // issued quotations stay editable (number and date unchanged; every change is in the audit log)
+      canEdit: q.status !== 'CANCELLED' && u.role !== 'VIEWER' && (isAdmin(u) || q.createdById === u.id),
     };
   }
 
   @Put('quotations/:id')
   async updateQuotation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { content: any }) {
     const q = await this.loadQuotation(u, id);
-    if (q.status !== 'DRAFT') throw fail.bad('An issued quotation cannot be changed.', 'Cancel it and make a new one if something is wrong.');
+    if (q.status === 'CANCELLED') throw fail.bad('A deleted quotation cannot be changed.');
     if (u.role === 'VIEWER' || (!isAdmin(u) && q.createdById !== u.id)) throw fail.forbidden('You can edit only your own quotations.');
     const content = sanitizeQuotationContent(body.content, q.content as unknown as EntityQuotationContent);
     const t = contentTotals(content);
@@ -305,13 +306,14 @@ export class QuotationsController {
       where: { id },
       data: { content: content as any, taxable: dec(t.taxable), totalTax: dec(t.totalTax), grandTotal: dec(t.grandTotal) },
     });
-    if (Number(q.grandTotal) !== t.grandTotal) await this.audit.log(u, 'EDIT', 'Quotation', id, { grandTotal: Number(q.grandTotal) }, { grandTotal: t.grandTotal });
+    if (q.status === 'ISSUED') await this.audit.log(u, 'EDIT', 'Quotation', id, { content: q.content, grandTotal: Number(q.grandTotal) }, { content, grandTotal: t.grandTotal });
+    else if (Number(q.grandTotal) !== t.grandTotal) await this.audit.log(u, 'EDIT', 'Quotation', id, { grandTotal: Number(q.grandTotal) }, { grandTotal: t.grandTotal });
     return { ok: true, totals: t, updatedAt: r.updatedAt };
   }
 
   private async allocateQt(tx: Tx, date: Date) {
     // QT references use one of three styles with random-width digits, never a sequence.
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('issued-quotation-random-number'))`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('random-quotation-number'))::text`;
     for (let attempt = 0; attempt < 100; attempt++) {
       const style = randomInt(3);
       const digits = style === 0 ? String(randomInt(1000, 10000)) : style === 1 ? String(randomInt(100, 1000)) : String(randomInt(10, 100));
@@ -319,7 +321,8 @@ export class QuotationsController {
         ? `QT-${toLocalIso(date).replace(/-/g, '')}-${digits}`
         : style === 1 ? `QT-${digits}` : `${digits}/Q`;
       const existing = await tx.quotation.findFirst({ where: { number }, select: { id: true } });
-      if (!existing) return number;
+      const existingEstimate = existing ? null : await tx.issuedNumber.findFirst({ where: { number }, select: { id: true } });
+      if (!existing && !existingEstimate) return number;
     }
     throw fail.bad('A quotation number could not be allocated. Please try again.');
   }
@@ -346,15 +349,11 @@ export class QuotationsController {
   @Post('quotations/:id/cancel')
   async cancelQuotation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { reason: string }) {
     const q = await this.loadQuotation(u, id);
-    if (q.status === 'CANCELLED') throw fail.bad('Already cancelled.');
-    if (q.status === 'ISSUED' && !isAdmin(u)) throw fail.forbidden('Only an Admin can cancel an issued quotation.');
-    if (!isAdmin(u) && q.createdById !== u.id) throw fail.forbidden();
+    if (q.status === 'CANCELLED') throw fail.bad('Already deleted.');
+    if (!isAdmin(u) && q.createdById !== u.id) throw fail.forbidden('You can delete only your own quotations.');
     const reason = body.reason?.trim();
     if (!reason || reason.length < 3) throw fail.bad('A reason is required.');
-    if (q.orderId) {
-      const o = await this.prisma.order.findUnique({ where: { id: q.orderId }, select: { status: true } });
-      if (o && o.status !== 'CANCELLED') throw fail.bad('An order is already made for this purchase.', 'Cancel the order first if the quotation was wrong.');
-    }
+    // allowed even after the order is made or approved; the order itself is not changed
     // a cancelled quotation frees the purchase for a new one (billId is unique); the record stays
     await this.prisma.quotation.update({ where: { id }, data: { status: 'CANCELLED', cancelReason: reason.slice(0, 500), billId: null, content: { ...(q.content as any), cancelledFromBillId: q.billId } } });
     await this.audit.log(u, 'CANCEL', 'Quotation', id, { status: q.status, billId: q.billId }, { status: 'CANCELLED', reason });

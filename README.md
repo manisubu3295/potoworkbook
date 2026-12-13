@@ -86,7 +86,7 @@ Settings › Bill reading (admins) shows which services are ready, sets the mode
    "Request one" sends the items read from the uploaded PDF to a store by WhatsApp, email or a printed Request for Quotation (on your letterhead, rates left blank). A comparison statement PDF appears once two or more real quotations are attached. Uploaded quotations whose rates are all the same percentage above or below the bill are flagged for a closer look.
 5. **Create the PO / WO.** Every field can be edited, with live totals and auto-save. The order date is set by the system; the bill date comes from the bill. The reference line can point at the store's quotation or an estimate ("Refer to").
 6. **Send for approval.** An Admin approves, and the number (for example `AVTM/26-27/0001`) is given at that moment. The lines then go into the Workbook. Admins can amend (R1, R2 …, with a reason) or cancel (the number stays used).
-7. **Purchase file.** On the order, "Purchase file PDF" makes one PDF: cover and contents, the Internal Estimate (optional, made from the order on your own letterhead, numbered like `AVTM/EST/03/26-27`, titled "Internal Estimate", header typed on it), the quotations (with original pages and checked data, the comparison and the requests sent, or the "No quotation obtained" page), the PO / WO, the bill (original pages and checked data) and its workbook entries. Each page carries a band with the order number, district, site and store.
+7. **Purchase file.** On the order, "Purchase file PDF" makes one PDF: cover and contents, the Internal Estimate (optional, made from the order on your own letterhead, titled "Internal Estimate", header typed on it), the quotations (with original pages and checked data, the comparison and the requests sent, or the "No quotation obtained" page), the PO / WO, the bill (original pages and checked data) and its workbook entries. Each page carries a band with the order number, district, site and store.
 8. **Workbook.** Filter by year, site, store, item, category and dates; totals by site, store, item and category; edit category and remarks (audited; amounts follow the order); export to Excel or a report PDF. "Purchase files" makes one PDF for many approved orders in the background.
 
 The app does not make quotations in a vendor's name, backdate any document, or make several quotations at percentage differences from the bill. These rules are in spec section 9 and are enforced on the server.
@@ -100,7 +100,7 @@ The app does not make quotations in a vendor's name, backdate any document, or m
 - Integrity rules (spec section 9) are enforced on the server and are not configurable.
 - The client's workflow (year, then site, then PO or WO) is the main navigation. The order list, approvals and bills lists remain for office-wide views.
 - A site's addresses are copied onto each order when it is made, so changing the site later never changes an approved PDF.
-- Issued organisation quotation numbers use a random value in one of three styles: `QT-YYYYMMDD-####` (four digits), `QT-###` (three digits), or `##/Q` (two digits). They do not follow a sequence.
+- Issued organisation quotations and internal estimate quotations use a random value in one of three styles: `QT-YYYYMMDD-####` (four digits), `QT-###` (three digits), or `##/Q` (two digits). They do not follow a displayed sequence.
 - Dates on documents are the calendar day in India (IST), whatever the server's clock zone.
 - PDFs are rendered by headless Chromium (`CHROMIUM_PATH`; the Docker image provides it).
 

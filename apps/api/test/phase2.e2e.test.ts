@@ -127,8 +127,15 @@ describe('quotation step before PO/WO', () => {
     expect((after.content as any).referenceDate).toBe('2026-11-25');
     expect(after.docDate.getFullYear()).toBeGreaterThanOrEqual(2026);
     const iss = await ctx.http().post(`/quotations/${c.body.id}/issue`).set(auth(staff.token));
-    expect(iss.body.number).toMatch(new RegExp(`^${sister.shortCode}/QT/\\d\\d-\\d\\d/0001$`));
-    expect((await ctx.http().put(`/quotations/${c.body.id}`).set(auth(staff.token)).send({ content })).status).toBe(400);
+    expect(iss.body.number).toMatch(/^(QT-\d{8}-\d{4}|QT-\d{3}|\d{2}\/Q)$/);
+    // an issued quotation can still be edited: number and date stay, the change is audited
+    expect((await ctx.http().get(`/quotations/${c.body.id}`).set(auth(staff.token))).body.canEdit).toBe(true);
+    const edit = await ctx.http().put(`/quotations/${c.body.id}`).set(auth(staff.token)).send({ content: { ...content, terms: ['Changed after issue'] } });
+    expect(edit.status).toBe(200);
+    const issued = await ctx.prisma.quotation.findUniqueOrThrow({ where: { id: c.body.id } });
+    expect(issued).toMatchObject({ status: 'ISSUED', number: iss.body.number });
+    expect((issued.content as any).terms).toEqual(['Changed after issue']);
+    expect(await ctx.prisma.auditLog.count({ where: { entityType: 'Quotation', entityId: c.body.id, action: 'EDIT' } })).toBeGreaterThan(0);
     const s = await ctx.http().get(`/purchases/${b.id}/quotations`).set(auth(staff.token));
     expect(s.body.gate).toMatchObject({ ok: true, entityQuotations: 1 });
     expect(s.body.issuerOptions.map((e: any) => e.id)).not.toContain(entityId);
@@ -219,7 +226,7 @@ describe('PO lifecycle', () => {
     const est = await ctx.http().post(`/orders/${orderId}/estimate`).set(auth(staff.token)).send({});
     expect(est.status).toBe(201);
     const o2 = await ctx.http().get(`/orders/${orderId}`).set(auth(staff.token));
-    expect(o2.body.referenceOptions[0]).toMatchObject({ kind: 'ESTIMATE', text: `With reference to estimate ${est.body.number}`, date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+    expect(o2.body.referenceOptions[0]).toMatchObject({ kind: 'ESTIMATE', text: `With reference to quotation ${est.body.number}`, date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
     expect(o.body.content.billTo).toMatchObject({ name: 'Amrita Vidyalayam', address: 'Arani 632301', sendBillsTo: 'Head office, Coimbatore' });
     expect(o.body.content.deliverTo).toMatch(/Arani Road/);
     expect(o.body.totals.grandTotal).toBe(234702);

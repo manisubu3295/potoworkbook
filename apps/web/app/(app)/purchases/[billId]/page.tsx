@@ -390,7 +390,7 @@ function OwnQuotation({ state, onClose, onDone }: { state: State; onClose: () =>
           <NumberInput value={margin} onChange={setMargin} />
         </Field>
       )}
-      <p className="help mt-4">The quotation carries today’s date and gets its number when you issue it. Every line, rate and term can be edited before issuing.</p>
+      <p className="help mt-4">The quotation carries today’s date and gets its number when you issue it. Every line, rate and term can be edited, before and after issuing.</p>
     </Modal>
   );
 }

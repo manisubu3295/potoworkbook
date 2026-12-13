@@ -17,8 +17,8 @@ import { NumberingService } from '../numbering/numbering.service';
 
 /**
  * Internal Estimate (Rate Statement): issued by the ordering entity on its OWN letterhead, from the order's items,
- * titled INTERNAL ESTIMATE or RATE STATEMENT (never a quotation), on a header typed by the user that cannot carry a store's name or GSTIN.
- * It is numbered from the entity/district EST series when it is made. One per order.
+ * titled INTERNAL ESTIMATE or RATE STATEMENT, on a header typed by the user that cannot carry a store's name or GSTIN.
+ * Its printed number uses a random quotation format, not a displayed sequence. One per order.
  */
 /** The only titles an estimate may carry: it stays the organisation's internal document, never a quotation. */
 const ESTIMATE_TITLES = ['QUOTATION', 'RATE STATEMENT'];
@@ -164,7 +164,7 @@ export class EstimateController {
       const available = Array.from({ length: 10 }, (_, i) => i).filter((i) => !used.has(i));
       content.draftLayout = available[randomInt(available.length)];
       const created = await tx.estimate.create({ data: { orderId: to.orderId, billId: to.billId, title: content.title, content: content as any, grandTotal: dec(totals.grandTotal), createdById: u.id } });
-      const alloc = await this.numbering.allocate(tx, { entityId: to.entityId, districtId: to.districtId, siteId: to.siteId, docType: 'EST', date: created.createdAt, userId: u.id, estimateId: created.id, draftReference: { shopName: content.sourceShop?.name ?? '', date: content.estimateDate || toLocalIso(created.createdAt), formatIndex: count } });
+      const alloc = await this.numbering.allocate(tx, { entityId: to.entityId, districtId: to.districtId, siteId: to.siteId, docType: 'EST', date: created.createdAt, userId: u.id, estimateId: created.id, draftReference: { date: content.estimateDate || toLocalIso(created.createdAt) } });
       const done = await tx.estimate.update({ where: { id: created.id }, data: { number: alloc.number } });
       await this.audit.log(u, 'CREATE', 'Estimate', created.id, null, { orderId: to.orderId, billId: to.billId, number: alloc.number, title: content.title }, tx);
       return done;

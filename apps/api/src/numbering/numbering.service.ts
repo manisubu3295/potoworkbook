@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DocType, Prisma } from '@prisma/client';
+import { randomInt } from 'node:crypto';
 import { financialYear, formatDocNumber, patternUsesSite, periodKey, ResetPeriod, Separator } from '@pow/core';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
@@ -25,7 +26,7 @@ export class NumberingService {
    */
   async allocate(
     tx: Prisma.TransactionClient,
-    opts: { entityId: string; districtId: string; siteId?: string | null; docType: DocType; date: Date; userId?: string; orderId?: string; estimateId?: string; draftReference?: { shopName: string; date: string; formatIndex?: number } },
+    opts: { entityId: string; districtId: string; siteId?: string | null; docType: DocType; date: Date; userId?: string; orderId?: string; estimateId?: string; draftReference?: { date: string } },
   ): Promise<Allocation> {
     const district = await tx.district.findUniqueOrThrow({ where: { id: opts.districtId }, include: { entity: true } });
     if (district.entityId !== opts.entityId) throw fail.bad('District does not belong to this entity.');
@@ -34,7 +35,8 @@ export class NumberingService {
     const { scope, siteCode } = await this.siteScope(tx, pattern, opts.siteId, opts.docType);
 
     if (opts.draftReference) {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'draft-quotation:' + opts.entityId}))::text`;
+      // Coordinate random estimate references with issued entity quotations.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('random-quotation-number'))::text`;
     }
 
     await tx.$executeRaw`
@@ -61,15 +63,24 @@ export class NumberingService {
       date: opts.date,
       separator: district.entity.separator as Separator,
     });
-    const shopName = opts.draftReference?.shopName.replace(/[/\\\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() || 'UNSPECIFIED SHOP';
     const date = opts.draftReference?.date.replace(/-/g, '') ?? '';
-    const serial = `QT${String(seq).padStart(Math.max(1, district.padWidth), '0')}`;
-    const draftFormats = [
-      `${shopName}/${date}/${serial}`, `${shopName}/${serial}/${date}`, `${date}/${shopName}/${serial}`,
-      `${date}/${serial}/${shopName}`, `${serial}/${shopName}/${date}`, `${serial}/${date}/${shopName}`,
-      `${shopName}-${date}/${serial}`, `${shopName}/${date}-${serial}`, `${date}-${shopName}/${serial}`, `${serial}/${date}-${shopName}`,
-    ];
-    const number = opts.draftReference ? draftFormats[(opts.draftReference.formatIndex ?? 0) % draftFormats.length] : standardNumber;
+    let number = standardNumber;
+    if (opts.draftReference) {
+      let found: string | null = null;
+      for (let attempt = 0; attempt < 500; attempt++) {
+        const style = randomInt(3);
+        const digits = String(style === 0 ? randomInt(1000, 10000) : style === 1 ? randomInt(100, 1000) : randomInt(10, 100));
+        const candidate = style === 0 ? `QT-${date}-${digits}` : style === 1 ? `QT-${digits}` : `${digits}/Q`;
+        const usedInSequence = await tx.issuedNumber.findFirst({ where: { number: candidate }, select: { id: true } });
+        const usedInIssuedQuotation = usedInSequence ? null : await tx.quotation.findFirst({ where: { number: candidate }, select: { id: true } });
+        if (!usedInSequence && !usedInIssuedQuotation) {
+          found = candidate;
+          break;
+        }
+      }
+      if (!found) throw fail.bad('A random quotation number could not be allocated. Please try again.');
+      number = found;
+    }
     await tx.numberSequence.update({ where: { id: row.id }, data: { nextValue: seq + 1, highestIssued: seq } });
     await tx.issuedNumber.create({
       data: {

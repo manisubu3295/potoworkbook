@@ -130,9 +130,14 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
                 <input type="checkbox" className="mt-1" checked={c.includeGst === true} disabled={!editable} onChange={(ev) => setC({ includeGst: ev.target.checked })} />
                 <span>
                   <span className="block text-sm font-medium">Include GST in quotation</span>
-                  <span className="mt-0.5 block text-xs text-ink-muted">Off by default. When enabled, GST rates and tax breakdown are included in the printed quotation and total.</span>
+                  <span className="mt-0.5 block text-xs text-ink-muted">Off by default. When enabled, the item GST rates and tax breakdown are included in the printed quotation and total. Set the GST % on each item below; enabling this does not choose a tax rate.</span>
                 </span>
               </label>
+              {c.includeGst === true && c.lines.some((line) => line.gstRate == null || line.gstRate <= 0) && (
+                <p className="mt-2 rounded-lg border border-attention-ring bg-attention-bg p-3 text-sm text-ink-soft">
+                  GST is enabled, but one or more items have no GST rate. Expand those items below and set the correct GST % to calculate and print GST.
+                </p>
+              )}
             </div>
             <Field label="Shop address" className="sm:col-span-2">
               <textarea className="input min-h-[56px]" value={c.sourceShop?.address ?? ''} readOnly={!editable} onChange={(ev) => setC({ sourceShop: { ...c.sourceShop, name: c.sourceShop?.name ?? '', address: ev.target.value || null } })} />
