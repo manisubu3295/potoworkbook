@@ -514,7 +514,7 @@ export function renderComparisonHtml(o: {
     return `<table class="comparison"><thead>
 <tr><td class="h1" colspan="${3 + n}" style="color:${th.primary}">${esc(o.heading.toUpperCase())}</td></tr>
 <tr><td class="h2" colspan="${3 + n}">Rate Comparison Statement</td></tr>
-<tr><td colspan="3">Indent No: ${esc(o.indentNo ?? '')}</td><td colspan="${n}" class="c">Comparison Date: ${esc(displayDate(o.preparedOn))}</td></tr>
+<tr><td colspan="3">Indent No: ${esc(o.indentNo ?? '')}</td><td colspan="${n}" class="c">Date: ${esc(displayDate(o.preparedOn))}</td></tr>
 <tr><td colspan="3">Indent Date: ${o.indentDate ? esc(displayDate(o.indentDate)) : ''}<br>Department: ${esc(o.department ?? '')}</td><td colspan="${n}" class="c">Quotations (rate per unit, &#8377;)</td></tr>
 <tr><th style="width:7%">SL.NO</th><th>Item Description</th><th style="width:10%">Qty</th>${group.map((row) => `<th style="width:${Math.round(42 / n)}%" class="party">${esc(row.party)}${row.statusLabel ? `<br><span class="flag">${esc(row.statusLabel)}</span>` : ''}${row.number ? `<br><span class="flag">${esc(row.number)}</span>` : ''}${row.date ? `<br><span class="flag">${esc(displayDate(row.date))}</span>` : ''}</th>`).join('')}</tr>
 </thead><tbody>
