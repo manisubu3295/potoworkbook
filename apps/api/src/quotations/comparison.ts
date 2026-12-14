@@ -64,6 +64,11 @@ export async function buildComparison(prisma: PrismaService, docs: DocumentsServ
   const items = (((b.data as any)?.lines ?? []) as any[])
     .filter((l) => String(l.description ?? '').trim())
     .map((l) => ({ description: String(l.description), qty: l.qty ?? null, unit: l.unit ?? null }));
+  const latestQuotationDate = rows.map((row) => row.date).filter((date): date is string => Boolean(date)).sort().at(-1);
+  const comparisonDate = latestQuotationDate && /^\d{4}-\d{2}-\d{2}$/.test(latestQuotationDate)
+    ? new Date(`${latestQuotationDate}T12:00:00.000Z`)
+    : new Date();
+  if (latestQuotationDate && /^\d{4}-\d{2}-\d{2}$/.test(latestQuotationDate)) comparisonDate.setUTCDate(comparisonDate.getUTCDate() + 2);
   const html = renderComparisonHtml({
     letterhead: lh,
     heading: `${lh.orgName} - ${site.name}`,
@@ -73,7 +78,7 @@ export async function buildComparison(prisma: PrismaService, docs: DocumentsServ
     items,
     rows,
     order: order?.number ? { number: order.number, date: toLocalIso(order.docDate), type: order.type } : null,
-    preparedOn: new Date(),
+    preparedOn: comparisonDate,
     template: tpl.config,
   });
   return { html, rows, siteName: site.name };

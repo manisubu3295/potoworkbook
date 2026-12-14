@@ -164,6 +164,11 @@ export class PipelineService {
     }
     const bill = combineBills(reads.map((r) => ({ ...r.bill, path: r.path })));
     const supply = await this.supplyStateCode(file.siteId);
+    // each bill rounds to the rupee on its own: keep the sum of those round-offs, so the purchase
+    // total equals the bills added up (two bills of 32,500.74 are 65,002, not 65,001)
+    const roundOffs = reads.map((r) => (r.bill.lines?.length ? computeTotals({ lines: r.bill.lines, charges: r.bill.charges, supplyType: inferSupplyType(r.bill, supply) } as any).roundOff : 0));
+    const roundOff = Math.round(roundOffs.reduce((x, y) => x + y, 0) * 100) / 100;
+    if (roundOff) (bill as any).overrides = { roundOff: { value: roundOff, reason: `Each bill rounded on its own (${reads.length} bills)` } };
     // each bill rounds to the rupee on its own, so the combined check allows that much per bill
     const gate = validateExtraction(bill, { tolerance: s.tolerance * reads.length, supplyStateCode: supply });
     reads.forEach((r, i) => {
@@ -249,11 +254,12 @@ export class PipelineService {
     const vendor = h.vendorGstin ? await this.prisma.vendor.findUnique({ where: { gstin: h.vendorGstin } }) : null;
     const supplyStateCode = await this.supplyStateCode(file.siteId);
     const supplyType = inferSupplyType(bill, supplyStateCode);
-    const totals = bill.lines.length ? computeTotals({ lines: bill.lines, charges: bill.charges, supplyType } as any) : null;
+    const overrides: Record<string, any> = (bill as any).overrides ?? {};
+    const totals = bill.lines.length ? computeTotals({ lines: bill.lines, charges: bill.charges, supplyType, overrides } as any) : null;
     const grandTotal = bill.printed?.grandTotal ?? totals?.grandTotal ?? null;
     const billDate = h.billDate ? new Date(h.billDate) : null;
     const dup = await this.findDuplicate(h.vendorGstin, h.billNo, billDate, grandTotal, null);
-    const data = { ...bill, supplyType, overrides: {} };
+    const data = { ...bill, supplyType, overrides };
     const row = await this.prisma.bill.create({
       data: {
         fileId: file.id,
