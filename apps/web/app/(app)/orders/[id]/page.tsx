@@ -98,6 +98,8 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
     order.canEdit && !amending,
     (r) => {
       if (r?.status && r.status !== order.status) reload();
+      // the server may set "PACKING & FORWARDING : Included" from a freight / L & F charge: show it
+      if (Array.isArray(r?.terms)) setDoc((d) => (JSON.stringify(d.content.terms) === JSON.stringify(r.terms) ? d : { ...d, content: { ...d.content, terms: r.terms } }));
       setPreviewKey((k) => k + 1);
     },
   );

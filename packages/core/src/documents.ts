@@ -49,6 +49,8 @@ export interface OrderContent {
   amountInWords?: string | null;
   roundToRupee?: boolean;
   terms: string[];
+  /** PACKING & FORWARDING term: 'auto' when the app set "Included" from a P&F charge, 'manual' once someone changed it */
+  pfAuto?: 'auto' | 'manual' | null;
   /** WO: period of work, free text */
   period?: string | null;
   /** This order only: print or leave out GST lines and totals on its PDF (unset = as in Settings › PDF fields) */

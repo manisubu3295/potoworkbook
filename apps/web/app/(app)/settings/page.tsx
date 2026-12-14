@@ -1,5 +1,5 @@
 'use client';
-import { Building2, CalendarRange, ChevronRight, Columns3, Database, FileStack, History, KeyRound, ScanText, Users } from 'lucide-react';
+import { Building2, CalendarRange, ChevronRight, Columns3, Database, FileStack, History, KeyRound, ScanText, Tags, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
@@ -12,6 +12,7 @@ export default function SettingsPage() {
     { href: '/settings/workspace', icon: CalendarRange, title: 'Financial years', body: 'Which years are offered when people open the app.', show: can('manageDistricts') },
     { href: '/settings/districts', icon: Building2, title: t('districts'), body: 'District codes and the next order number.', show: true },
     { href: '/settings/masters', icon: Database, title: t('masters'), body: 'Organisation, sites, shops, items, units and GST rates.', show: true },
+    { href: '/settings/pf-keywords', icon: Tags, title: 'P&F keywords', body: 'Charge words (freight, L & F, transport…) that make a PO say "Packing & forwarding: Included".', show: true },
     { href: '/settings/templates', icon: FileStack, title: t('templates'), body: 'How the top of the PO and WO looks.', show: can('manageTemplates') },
     { href: '/settings/pdf-fields', icon: Columns3, title: 'PDF fields', body: 'Which columns and parts each PDF prints.', show: true },
     { href: '/settings/extraction', icon: ScanText, title: t('extraction'), body: 'How bills are read, and how well.', show: can('masters') },

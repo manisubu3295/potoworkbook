@@ -1,11 +1,11 @@
-import { Body, Controller, Get, Global, Injectable, Module, Put } from '@nestjs/common';
+import { Body, Controller, Get, Global, Injectable, Module, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../common/auth-user';
 import { CurrentUser, Roles } from '../common/decorators';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { PDF_DOCS, pdfFields } from '@pow/core';
+import { applyPfTerm, cleanPfKeywords, DEFAULT_PF_KEYWORDS, OrderContent, PDF_DOCS, pdfFields } from '@pow/core';
 
 export type ExtractionMode = 'RULES_ONLY' | 'RULES_THEN_AI' | 'AI_ONLY' | 'MANUAL';
 
@@ -33,6 +33,12 @@ export class SettingsService {
   async get<T>(key: string, fallback: T): Promise<T> {
     const row = await this.prisma.setting.findUnique({ where: { key } });
     return row ? ({ ...fallback, ...(row.value as object) } as T) : fallback;
+  }
+
+  /** Charge words that make a PO print "PACKING & FORWARDING : Included" (master: P&F keywords). */
+  async pfKeywords(): Promise<string[]> {
+    const row = await this.prisma.setting.findUnique({ where: { key: 'pfKeywords' } });
+    return row ? cleanPfKeywords((row.value as any)?.keywords) : [...DEFAULT_PF_KEYWORDS];
   }
 
   async set(key: string, value: unknown) {
@@ -96,6 +102,53 @@ export class PdfFieldsController {
   }
 }
 
+@ApiTags('settings')
+@Controller('settings')
+export class PfKeywordsController {
+  constructor(private settings: SettingsService, private prisma: PrismaService, private audit: AuditService) {}
+
+  /** Master list: a PO charge or line containing one of these prints "PACKING & FORWARDING : Included". */
+  @Get('pf-keywords')
+  async get() {
+    return { keywords: await this.settings.pfKeywords(), defaults: DEFAULT_PF_KEYWORDS };
+  }
+
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Put('pf-keywords')
+  async set(@CurrentUser() u: AuthUser, @Body() body: { keywords?: unknown }) {
+    const old = await this.settings.pfKeywords();
+    const keywords = cleanPfKeywords(body?.keywords);
+    if (!keywords.length) throw fail.bad('Keep at least one keyword.');
+    await this.settings.set('pfKeywords', { keywords });
+    await this.audit.log(u, 'UPDATE', 'Setting', 'pfKeywords', { keywords: old }, { keywords });
+    return { keywords, defaults: DEFAULT_PF_KEYWORDS };
+  }
+
+  /**
+   * Apply the list to the orders already made, approved ones included: their P&F term becomes
+   * "Included" (or back to "Excluded" if the app had set it and no charge matches any more).
+   * A term changed by hand is never touched. Amounts are not changed.
+   */
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Post('pf-keywords/apply')
+  async apply(@CurrentUser() u: AuthUser) {
+    const keywords = await this.settings.pfKeywords();
+    const orders = await this.prisma.order.findMany({ where: { status: { not: 'CANCELLED' } }, select: { id: true, number: true, content: true } });
+    let included = 0;
+    let reverted = 0;
+    for (const o of orders) {
+      const c = o.content as unknown as OrderContent;
+      const before = c.pfAuto ?? null;
+      if (!applyPfTerm(c, keywords)) continue;
+      await this.prisma.order.update({ where: { id: o.id }, data: { content: c as any } });
+      if (c.pfAuto === 'auto') included++;
+      else if (before === 'auto' && !c.pfAuto) reverted++;
+      await this.audit.log(u, 'UPDATE', 'Order', o.id, { pfAuto: before }, { pfAuto: c.pfAuto ?? null, reason: 'P&F keywords applied' });
+    }
+    return { checked: orders.length, included, reverted };
+  }
+}
+
 @Global()
-@Module({ providers: [SettingsService], controllers: [SettingsController, PdfFieldsController], exports: [SettingsService] })
+@Module({ providers: [SettingsService], controllers: [SettingsController, PdfFieldsController, PfKeywordsController], exports: [SettingsService] })
 export class SettingsModule {}

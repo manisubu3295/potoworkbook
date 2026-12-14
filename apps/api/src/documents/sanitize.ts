@@ -100,6 +100,8 @@ export function sanitizeOrderContent(c: any, prev?: OrderContent): OrderContent 
     signatory: signatory(c.signatory, 'Authorised Signatory'),
     // the bill block always comes from the system, never from the client
     bill: prev?.bill ?? null,
+    // set by the server (P&F term), never by the client
+    pfAuto: prev?.pfAuto ?? null,
   };
 }
 

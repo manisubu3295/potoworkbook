@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Post, Put, Query, Res, UploadedFile, UseI
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { DocType, OrderStatus, Prisma } from '@prisma/client';
-import { copyLines, draftRef, fyRange, fyStart, OrderContent, quotationGateOk, toLocalIso } from '@pow/core';
+import { applyPfTerm, copyLines, draftRef, fyRange, fyStart, OrderContent, quotationGateOk, toLocalIso } from '@pow/core';
 import { estimateDateOf, ratesLabel } from '../purchase-file/estimate.controller';
 import { displayDate } from '@pow/core';
 import { randomBytes } from 'crypto';
@@ -17,6 +17,7 @@ import { contentTotals, dec, DocumentsService } from '../documents/documents.ser
 import { printChoices, sanitizeOrderContent } from '../documents/sanitize';
 import { NotificationsService } from '../notifications/notifications';
 import { NumberingService } from '../numbering/numbering.service';
+import { SettingsService } from '../masters/settings.service';
 import { sha256, StorageService } from '../storage/storage.service';
 import { DEFAULT_TEMPLATE_CONFIG } from '../templates/default-template';
 import { reverseWorkbook, workbookRows } from './workbook-sync';
@@ -45,6 +46,7 @@ export class OrdersController {
     private audit: AuditService,
     private notify: NotificationsService,
     private storage: StorageService,
+    private settings: SettingsService,
   ) {}
 
   private async load(u: AuthUser, id: string) {
@@ -276,6 +278,8 @@ export class OrdersController {
       signatory: { label: tpl.config.signatoryLabel, name: tpl.config.signatoryName ?? entity.signatory, designation: null },
       bill: { no: bill.billNo, date: bill.billDate ? toLocalIso(bill.billDate) : null, vendorName: bill.vendorName },
     };
+    // freight / L & F / loading / transport charge on the bill: "PACKING & FORWARDING : Included"
+    applyPfTerm(content, await this.settings.pfKeywords());
     const t = contentTotals(content);
     const now = new Date();
     const order = await this.prisma.$transaction(async (tx) => {
@@ -367,6 +371,7 @@ export class OrdersController {
     }
     const prev = o.content as unknown as OrderContent;
     const content = sanitizeOrderContent(body.content, prev);
+    applyPfTerm(content, await this.settings.pfKeywords());
     let billDate = o.billDate;
     if (!o.billId && body.billDate !== undefined) {
       billDate = body.billDate ? new Date(body.billDate) : null;
@@ -394,7 +399,8 @@ export class OrdersController {
     });
     if (Number(o.grandTotal) !== t.grandTotal || o.status !== status || o.templateVersionId !== templateVersionId)
       await this.audit.log(u, 'EDIT', 'Order', id, { grandTotal: Number(o.grandTotal), status: o.status }, { grandTotal: t.grandTotal, status });
-    return { ok: true, status: updated.status, totals: t, updatedAt: updated.updatedAt };
+    // terms come back: the P&F term may have been set from the charges, and the editor must show it
+    return { ok: true, status: updated.status, totals: t, updatedAt: updated.updatedAt, terms: content.terms };
   }
 
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
@@ -489,6 +495,7 @@ export class OrdersController {
     if (!reason || reason.length < 3) throw fail.bad('A reason is required for an amendment.', 'Type what changed and why.');
     const prev = o.content as unknown as OrderContent;
     const content = sanitizeOrderContent(body.content, prev);
+    applyPfTerm(content, await this.settings.pfKeywords());
     const t = contentTotals(content);
     const rev = o.revision + 1;
     await this.prisma.$transaction(async (tx) => {
