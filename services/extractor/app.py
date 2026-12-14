@@ -150,9 +150,20 @@ async def analyze(file: UploadFile = File(...), mime: str = Form(""), force_ocr:
 
 
 @app.post("/render", dependencies=[Depends(check_token)])
-async def render(file: UploadFile = File(...), mime: str = Form(""), page: int = Form(1), dpi: int = Form(150)) -> Response:
-    """PNG image of one page (PDF) or the normalised image itself."""
+async def render(file: UploadFile = File(...), mime: str = Form(""), page: int = Form(1), dpi: int = Form(150), clip: str = Form("")) -> Response:
+    """PNG image of one page (PDF) or the normalised image itself.
+
+    clip "x0,x1" (fractions of the width) keeps one sheet of a two-up scan.
+    """
     data = await file.read()
+    x0, x1 = 0.0, 1.0
+    if clip:
+        try:
+            x0, x1 = (min(1.0, max(0.0, float(v))) for v in clip.split(",")[:2])
+        except ValueError:
+            raise HTTPException(status_code=400, detail="clip must be x0,x1")
+        if x1 - x0 < 0.05:
+            raise HTTPException(status_code=400, detail="clip too narrow")
     mime = (mime or file.content_type or "").lower()
     name = (file.filename or "").lower()
     if "pdf" in mime or name.endswith(".pdf"):
@@ -160,10 +171,22 @@ async def render(file: UploadFile = File(...), mime: str = Form(""), page: int =
         if page < 1 or page > doc.page_count:
             raise HTTPException(status_code=404, detail="no such page")
         zoom = max(72, min(dpi, 300)) / 72
-        pix = doc[page - 1].get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+        pg = doc[page - 1]
+        r = pg.rect
+        area = fitz.Rect(r.x0 + r.width * x0, r.y0, r.x0 + r.width * x1, r.y1) if clip else None
+        pix = pg.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=area)
         return Response(content=pix.tobytes("png"), media_type="image/png")
     if mime.startswith("image/") or name.endswith((".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp")):
-        return Response(content=_load_image_bytes(data, mime or name), media_type="image/png")
+        png = _load_image_bytes(data, mime or name)
+        if clip:
+            from PIL import Image
+
+            img = Image.open(io.BytesIO(png))
+            img = img.crop((int(img.width * x0), 0, int(img.width * x1), img.height))
+            out = io.BytesIO()
+            img.save(out, format="PNG")
+            png = out.getvalue()
+        return Response(content=png, media_type="image/png")
     if "wordprocessingml" in mime or name.endswith(".docx"):
         # DOCX has no page image; render the extracted text onto a page for the AI / review view.
         from docx_reader import render_docx_png

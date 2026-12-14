@@ -8,7 +8,7 @@ import { StorageService } from '../storage/storage.service';
 import { aiAvailable, extractWithGemini } from './ai';
 import { ExtractorClient } from './extractor.client';
 import { applyHints, hintsForPrompt, vendorKeyOf, VendorHints } from './hints';
-import { AnalyzeResult, parseDocument, RuleBill } from './rules';
+import { AnalyzeResult, parseDocument, RuleBill, Sheet } from './rules';
 
 type Read = { bill: ExtractedBill; gate: ReturnType<typeof validateExtraction> | null; path: 'RULES' | 'OCR' | 'AI' | 'MANUAL'; detail: object };
 type Candidate = { bill: ExtractedBill & { docKind?: string }; gate: ReturnType<typeof validateExtraction>; path: 'RULES' | 'OCR' | 'AI' | 'MANUAL' };
@@ -136,7 +136,7 @@ export class PipelineService {
     const needAi = s.mode === 'AI_ONLY' || (s.mode === 'RULES_THEN_AI' && !candidates[0]?.gate.ok);
     if (needAi && s.aiEnabled && aiAvailable()) {
       try {
-        const ai = await this.runAi(file, buf, rb.pages, hintsForPrompt(hints));
+        const ai = await this.runAi(file, buf, rb.sheets ?? rb.pages.map((page) => ({ page })), hintsForPrompt(hints));
         const gate = validateExtraction(ai.bill, { tolerance: s.tolerance, supplyStateCode: supply });
         candidates.push({ bill: ai.bill, gate, path: 'AI' });
         await this.logPath(file.id, 'AI', gate.ok, ai.ms, { pages: rb.pages, cached: ai.cached, problems: gate.problems }, ai.inputTokens, ai.outputTokens);
@@ -183,13 +183,14 @@ export class PipelineService {
     return this.createBill(file, bill, gate, path as Read['path'], { combined: reads.length, parts: reads.map((r) => ({ path: r.path, ok: !!r.gate?.ok, detail: r.detail })) }, s);
   }
 
-  private async runAi(file: any, buf: Buffer, pages: number[], hints: string | null) {
-    const key = `ai:${file.sha256}:${pages.join(',')}`;
+  /** sheets: whole pages, or one side of a two-up scan, so the AI sees only this bill. */
+  private async runAi(file: any, buf: Buffer, sheets: Sheet[], hints: string | null) {
+    const key = `ai:${file.sha256}:${sheets.map((s) => (s.clip ? `${s.page}[${s.clip.join('-')}]` : s.page)).join(',')}`;
     const hit = await this.prisma.extractionCache.findUnique({ where: { key } });
     if (hit) return { ...(hit.result as any), cached: true, ms: 0 };
     const t0 = Date.now();
     const images = [];
-    for (const p of pages) images.push({ page: p, png: await this.pageImage(file, buf, p) });
+    for (const s of sheets) images.push({ page: s.page, png: await this.pageImage(file, buf, s.page, 150, s.clip) });
     const r = await extractWithGemini(images, hints);
     const result = { bill: r.bill, inputTokens: r.inputTokens, outputTokens: r.outputTokens, model: r.model };
     await this.prisma.extractionCache.create({ data: { key, result: result as any } }).catch(() => undefined);
@@ -197,13 +198,13 @@ export class PipelineService {
   }
 
   /** Rendered page PNG, cached in storage. */
-  async pageImage(file: { sha256: string; originalName: string; mime: string; storageKey?: string }, buf: Buffer | null, page: number, dpi = 150) {
-    const key = `renders/${file.sha256}/p${page}-${dpi}.png`;
+  async pageImage(file: { sha256: string; originalName: string; mime: string; storageKey?: string }, buf: Buffer | null, page: number, dpi = 150, clip?: [number, number]) {
+    const key = `renders/${file.sha256}/p${page}-${dpi}${clip ? `-x${clip.join('-')}` : ''}.png`;
     try {
       return await this.storage.get(key);
     } catch {
       const src = buf ?? (await this.storage.get(file.storageKey!));
-      const png = await this.extractor.render(src, file.originalName, file.mime, page, dpi);
+      const png = await this.extractor.render(src, file.originalName, file.mime, page, dpi, clip);
       await this.storage.put(key, png, 'image/png').catch(() => undefined);
       return png;
     }

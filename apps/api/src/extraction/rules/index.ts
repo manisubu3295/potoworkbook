@@ -1,18 +1,27 @@
 import { approxEqual, DocLine, ExtractedBill, round2, sum, TaxRow } from '@pow/core';
 import { parseHeader, findBillNo, findGstins } from './header';
-import { AnalyzeResult, buildLines, Line, Word } from './layout';
+import { AnalyzeResult, buildLines, Line, Page, Word } from './layout';
 import { detectHeader, parseTable } from './table';
 import { parseTotals } from './totals';
 
 export * from './layout';
 
+/** Part of a page that belongs to a bill: the whole page, or one sheet of a two-up scan (x0..x1 as fractions of the width). */
+export interface Sheet {
+  page: number;
+  clip?: [number, number];
+}
+
 export interface RuleBill extends ExtractedBill {
   docKind: 'BILL' | 'QUOTATION' | 'WORK_ORDER' | 'PURCHASE_ORDER';
   source: 'text' | 'ocr' | 'docx';
+  /** The sheets this bill was read from; a clip means the page held two sheets side by side. */
+  sheets?: Sheet[];
 }
 
 interface PageInfo {
   page: number;
+  clip?: [number, number];
   lines: Line[];
   billNo: string | null;
   vendorKey: string | null;
@@ -23,6 +32,36 @@ interface PageInfo {
 const norm = (s: string | null | undefined) => (s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 /**
+ * A landscape scan of two A4 sheets side by side (two invoices, or two pages of one) is read as two
+ * sheets: left, then right. It is split only at a clear vertical gap with plenty of text on both sides.
+ */
+export function sheetsOf(p: Page): { page: Page; clip?: [number, number] }[] {
+  const ws = p.words;
+  if (!p.width || p.width < p.height * 1.15 || ws.length < 80) return [{ page: p }];
+  let best = { x: 0, crossing: Infinity };
+  for (let f = 0.38; f <= 0.62; f += 0.005) {
+    const x = p.width * f;
+    const crossing = ws.filter((w) => w.x0 < x && w.x1 > x).length;
+    if (crossing < best.crossing || (crossing === best.crossing && Math.abs(f - 0.5) < Math.abs(best.x / p.width - 0.5))) best = { x, crossing };
+  }
+  const left = ws.filter((w) => (w.x0 + w.x1) / 2 < best.x);
+  const right = ws.filter((w) => (w.x0 + w.x1) / 2 >= best.x);
+  const enough = (xs: Word[]) => xs.length >= Math.max(40, ws.length * 0.2);
+  // each half must be a document of its own: its own bill number or its own store GSTIN near the top.
+  // A single wide invoice has these once, so a clean gap between two of its table columns never splits it.
+  const ownHeader = (xs: Word[]) => {
+    const lines = buildLines({ ...p, words: xs });
+    return !!findBillNo(lines.slice(0, 40)) || findGstins(lines.slice(0, 30)).some((g) => !g.party);
+  };
+  if (best.crossing > Math.max(2, ws.length * 0.01) || !enough(left) || !enough(right) || !ownHeader(left) || !ownHeader(right)) return [{ page: p }];
+  const f = Math.round((best.x / p.width) * 1000) / 1000;
+  return [
+    { page: { ...p, words: left }, clip: [0, f] },
+    { page: { ...p, words: right }, clip: [f, 1] },
+  ];
+}
+
+/**
  * Group pages into bills.
  * - a page with a new bill number starts a new bill;
  * - a page with the same bill number and vendor as the open bill is merged (multi-page bill);
@@ -30,12 +69,13 @@ const norm = (s: string | null | undefined) => (s ?? '').toUpperCase().replace(/
  *   and the page looks like a fresh document).
  */
 export function splitPages(result: AnalyzeResult): PageInfo[][] {
-  const infos: PageInfo[] = result.pages.map((p) => {
+  const infos: PageInfo[] = result.pages.flatMap((pg) => sheetsOf(pg)).map(({ page: p, clip }) => {
     const lines = buildLines(p);
     const bn = findBillNo(lines.slice(0, 40));
     const g = findGstins(lines.slice(0, 30)).find((x) => !x.party);
     return {
       page: p.page,
+      clip,
       lines,
       billNo: bn ? norm(bn.value) : null,
       vendorKey: g ? g.value : null,
@@ -212,7 +252,8 @@ export function parseBillPages(group: PageInfo[]): RuleBill {
     printed,
     confidence,
     boxes: { ...h.boxes, ...table.boxes, ...t.boxes },
-    pages: group.map((g) => g.page),
+    pages: [...new Set(group.map((g) => g.page))],
+    ...(group.some((g) => g.clip) ? { sheets: group.map((g) => ({ page: g.page, ...(g.clip ? { clip: g.clip } : {}) })) } : {}),
     docKind: h.docKind,
     source,
     path: source === 'ocr' ? 'OCR' : 'RULES',

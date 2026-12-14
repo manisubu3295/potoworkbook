@@ -31,8 +31,9 @@ export class ExtractorClient {
     return (await r.json()) as AnalyzeResult;
   }
 
-  async render(file: Buffer, name: string, mime: string, page: number, dpi = 150): Promise<Buffer> {
-    const r = await this.post('/render', file, name, mime, { page: String(page), dpi: String(dpi) }, 60_000);
+  /** clip: [x0, x1] as fractions of the page width, for one sheet of a two-up scan. */
+  async render(file: Buffer, name: string, mime: string, page: number, dpi = 150, clip?: [number, number]): Promise<Buffer> {
+    const r = await this.post('/render', file, name, mime, { page: String(page), dpi: String(dpi), ...(clip ? { clip: clip.join(',') } : {}) }, 60_000);
     return Buffer.from(await r.arrayBuffer());
   }
 }
