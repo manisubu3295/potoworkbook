@@ -240,8 +240,88 @@ tr.grand td{border-top:2px solid #5c2d66;border-bottom:2px solid #5c2d66;backgro
 .items th{background:#f7f3f0;color:#4e3629;border-top:2px solid #4e3629;border-bottom:2px solid #4e3629}
 tr.grand td{border-top:2px solid #4e3629;border-bottom:2px solid #4e3629;background:#f7f3f0}`,
   ];
-  // Ten distinct page structures × five accessible color systems = fifty quotation designs.
-  // The MIT-licensed open-source invoice/quotation references are documented in docs/quotation-template-sources.md.
+  // Five composition systems combine with the ten base designs below. Each system changes
+  // the page's section arrangement and table treatment; color is only a secondary accent.
+  // The MIT-licensed references are documented in docs/quotation-template-sources.md.
+  const compositionVariants = [
+    `.hd{align-items:flex-start;gap:22px;padding:12px 0 10px}
+.hd img{order:2;height:48px}
+.org{order:1}
+.title{text-align:left;margin:16px 0 10px;font-size:16pt;letter-spacing:2px}
+.grid{grid-template-columns:1fr 1.2fr;gap:0;margin:12px 0;border-top:1px solid #9aa4b2;border-bottom:1px solid #9aa4b2}
+.grid>.box{border:0;border-radius:0;padding:10px 12px}
+.grid>.box+ .box{border-left:1px solid #9aa4b2}
+.refs td{padding:3px 4px}
+table.items{margin-top:12px}
+table.items th{border-bottom:3px solid #fff;padding:8px 6px}
+table.items td{padding:7px 6px}
+tr.grand td{text-align:right}
+.sign{justify-content:flex-start}`,
+    `.hd{flex-direction:column;align-items:center;text-align:center;border:0;padding:0 0 12px}
+.hd img{height:52px;margin-bottom:6px}
+.org{flex:none;width:100%}
+.title{display:table;margin:0 auto 12px;padding:6px 24px;border:1px solid #9aa4b2;font-size:12pt}
+.badges{margin:0 0 12px}
+.grid{grid-template-columns:1fr;gap:0;margin:0 0 12px}
+.grid>.box{border:0;border-top:1px solid #9aa4b2;border-radius:0;padding:8px 2px}
+.grid>.box+ .box{border-top:1px dashed #9aa4b2}
+.refs{display:grid;grid-template-columns:1fr 1fr}
+.refs tr{display:flex;justify-content:space-between;padding:2px 8px;border-bottom:1px dotted #bbc2cc}
+table.items{border-collapse:separate;border-spacing:0 3px}
+table.items th{padding:8px}
+table.items td{border:0;padding:7px 6px}
+table.items tbody tr:not(.sum):not(.grand) td:first-child{border-left:3px solid #9aa4b2}
+tr.sum td{padding-top:4px}
+.sign{justify-content:center}`,
+    `.hd{flex-direction:row-reverse;align-items:flex-start;border-bottom:0;border-top:4px solid #9aa4b2;padding:10px 0 0}
+.hd img{height:64px}
+.org{text-align:right}
+.title{text-align:right;margin:14px 0 5px;font-size:18pt;letter-spacing:0}
+.badges{text-align:right;margin:0 0 10px}
+.grid{grid-template-columns:1.5fr .8fr;gap:12px;margin:10px 0}
+.grid>.box{border:0;border-top:2px solid #9aa4b2;border-radius:0;padding:8px 0}
+.grid>.box:first-child{order:2;text-align:right}
+.grid>.box:last-child{order:1}
+.refs td{padding:3px 0;border-bottom:1px solid #e1e4e9}
+table.items th{text-align:center;padding:7px 4px}
+table.items td{border-bottom:1px dashed #b8bec8;padding:6px 5px}
+tr.sum td{border:0}
+tr.grand td{text-align:right;border-top:3px double #9aa4b2}
+.sign{justify-content:flex-end;margin-top:38px}`,
+    `.hd{border:0;border-left:7px solid #9aa4b2;padding:4px 0 4px 12px}
+.hd img{height:46px}
+.title{text-align:left;background:#eef0f3;padding:9px 12px;margin:12px 0;font-size:14pt;letter-spacing:.5px}
+.grid{grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.grid>.box{border:0;border-bottom:2px solid #9aa4b2;border-radius:0;background:#f7f8fa;padding:10px}
+.grid>.box:first-child{grid-column:1/-1}
+.refs tr{display:inline-block;width:49%;padding:3px 0}
+.refs td{display:block;width:auto!important}
+table.items{border:1px solid #9aa4b2;border-collapse:separate;border-spacing:0}
+table.items th{padding:8px 6px}
+table.items td{border-right:1px solid #d6d9df;padding:6px}
+table.items td:last-child{border-right:0}
+tr.sum td{border-top:1px solid #d6d9df}
+tr.grand td{border:0;text-align:right;background:#eef0f3}
+.words{padding:7px 10px;border-left:3px solid #9aa4b2}
+.sign{justify-content:flex-start}`,
+    `.hd{display:block;text-align:center;border-bottom:1px solid #9aa4b2;padding:8px 10px}
+.hd img{display:block;height:42px;margin:0 auto 6px}
+.org{width:100%}
+.title{float:right;margin:10px 0;padding:5px 0 5px 12px;border-left:3px solid #9aa4b2;font-size:11pt}
+.badges{clear:both;text-align:left;margin:12px 0}
+.grid{clear:both;display:block;margin:10px 0}
+.grid>.box{display:inline-block;vertical-align:top;width:49%;border:1px solid #9aa4b2;border-radius:0;padding:8px;margin:0 .5% 6px 0}
+.grid>.box:first-child{background:#f7f8fa}
+.refs td{padding:2px 3px}
+table.items{margin-top:12px;border-collapse:collapse}
+table.items th{border:1px solid #9aa4b2;padding:6px}
+table.items td{border:1px solid #d6d9df;padding:5px}
+table.items tbody tr:nth-child(odd):not(.sum):not(.grand){background:#f7f8fa}
+tr.sum td{border-left:0;border-right:0}
+tr.grand td{text-align:right;border-top:3px double #9aa4b2}
+.terms{padding-top:8px;border-top:1px solid #9aa4b2}
+.sign{justify-content:center}`,
+  ];
   const layoutPalettes = [
     { accent: '#0f5257', tint: '#edf6f6', line: '#a9cbcd' },
     { accent: '#243f73', tint: '#eff3fa', line: '#b8c7df' },
@@ -249,14 +329,18 @@ tr.grand td{border-top:2px solid #4e3629;border-bottom:2px solid #4e3629;backgro
     { accent: '#7a263a', tint: '#faf0f2', line: '#d9bec5' },
     { accent: '#8c4318', tint: '#fbf3ee', line: '#d8b49d' },
   ];
-  const quotationLayouts = draftLayouts.flatMap((structure) => layoutPalettes.map((palette) => `${structure}
+  const quotationLayouts = draftLayouts.flatMap((structure, structureIndex) => compositionVariants.map((composition, compositionIndex) => {
+    const palette = layoutPalettes[(structureIndex + compositionIndex) % layoutPalettes.length];
+    return `${structure}
+${composition}
 .hd{border-color:${palette.accent}!important;background-color:${palette.tint}!important}
 .org h1,.title,.words b,.box .lbl{color:${palette.accent}!important}
 .title{border-color:${palette.accent}!important;background-color:${palette.tint}!important}
 .box{border-color:${palette.line}!important}
 .items th{border-color:${palette.accent}!important;background-color:${palette.accent}!important;color:#fff!important}
 .items td,.items th{border-color:${palette.line}!important}
-tr.grand td{border-color:${palette.accent}!important;background-color:${palette.tint}!important}`));
+tr.grand td{border-color:${palette.accent}!important;background-color:${palette.tint}!important}`;
+  }));
   // A saved style stays consistent across preview, PDF and purchase-file renders.
   // Legacy estimates without a saved choice use a stable number-based fallback.
   const fallbackLayout = [...numberText].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 0) % quotationLayouts.length;

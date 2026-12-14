@@ -1,6 +1,6 @@
 # Quotation template designs
 
-The quotation PDF renderer uses 50 adapted designs: ten layout families, each with five color presets. The layout references were downloaded from [RHShoumik/free-invoice-generator](https://github.com/RHShoumik/free-invoice-generator), which publishes 21 layouts and five presets per layout (105 designs total) under the MIT License. Invoice layouts were adapted for this app's quotation fields and GST table.
+The quotation PDF renderer provides 50 adapted designs formed from ten base design families and five structural compositions. The compositions change the placement and alignment of the header, title, customer and reference panels, line-item table, totals, and signature. Each combination also receives a restrained accent palette; color is not the only difference. The layout references were downloaded from [RHShoumik/free-invoice-generator](https://github.com/RHShoumik/free-invoice-generator), which publishes 21 layouts and five presets per layout (105 designs total) under the MIT License. Invoice layouts were adapted for this app's quotation fields and GST table.
 
 The application keeps the document data, totals, letterhead and PDF rendering in its own renderer. The downloaded repository's invoice editor and export implementation are not included.
 

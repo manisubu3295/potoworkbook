@@ -39,7 +39,10 @@ export function splitPages(result: AnalyzeResult): PageInfo[][] {
       lines,
       billNo: bn ? norm(bn.value) : null,
       vendorKey: g ? g.value : null,
-      hasTotals: lines.some((l) => /\b(grand\s+total|net\s+amount|total\s+amount|bill\s+amount)\b/i.test(l.text)),
+      // a bill's last page: a grand-total line, the amount in words, or the signatory block
+      hasTotals: lines.some((l) =>
+        /\b(grand\s+total|net\s+amount|total\s+amount|bill\s+amount|invoice\s+amount|amount\s+in\s+words|authori[sz]ed\s+signator(y|ies))\b|\brupees\b.*\bonly\b/i.test(l.text),
+      ),
       source: p.source,
     };
   });
