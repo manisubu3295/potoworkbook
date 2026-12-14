@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { ChevronLeft, Eye, FileDown, Lock, Pencil, Plus, Save, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, FileDown, Lock, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
@@ -42,6 +42,8 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
   const { me } = useSession();
   const [c, setC0] = useState<EntityQuotationContent>(() => ({ ...e.content, sourceShop: e.shops?.find((shop) => shop.name.toLocaleLowerCase() === e.content.sourceShop?.name?.toLocaleLowerCase()) ?? null }));
   const [view, setView] = useState<'edit' | 'preview'>(e.editable ? 'edit' : 'preview');
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryLayout, setGalleryLayout] = useState(e.content.draftLayout ?? 0);
   const [previewKey, setPreviewKey] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -107,14 +109,40 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
           <a href={`/api/estimates/${e.id}/pdf`} target="_blank" rel="noreferrer" className="btn-secondary min-h-[44px]">
             <FileDown className="h-4 w-4" /> PDF
           </a>
+          {view === 'preview' && <Button variant="secondary" onClick={() => setGalleryOpen((open) => !open)}>{galleryOpen ? 'Close designs' : 'Browse 50 designs'}</Button>}
         </div>
       </div>
       {saveError && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger">{saveError}</p>}
 
       {view === 'preview' ? (
-        <div className="card mt-4 overflow-hidden">
-          <iframe key={previewKey} title="Quotation preview" src={`/api/estimates/${e.id}/preview`} className="h-[75vh] w-full bg-white" />
-        </div>
+        galleryOpen ? (
+          <section className="card mt-4 p-4" aria-label="Quotation design gallery">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="h-section">Quotation design {galleryLayout + 1} of 50</h2>
+                <p className="mt-1 text-sm text-ink-muted">Previewing this quotation’s details. Browsing designs does not change its saved design.</p>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="secondary" disabled={galleryLayout === 0} onClick={() => setGalleryLayout((n) => Math.max(0, n - 1))}><ChevronLeft className="h-4 w-4" /> Previous</Button>
+                <Button variant="secondary" disabled={galleryLayout === 49} onClick={() => setGalleryLayout((n) => Math.min(49, n + 1))}>Next <ChevronRight className="h-4 w-4" /></Button>
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-5 gap-2 sm:grid-cols-10" role="group" aria-label="Select a quotation design preview">
+              {Array.from({ length: 50 }, (_, index) => (
+                <button key={index} type="button" aria-pressed={galleryLayout === index} onClick={() => setGalleryLayout(index)} className={clsx('min-h-[40px] rounded-md border text-sm font-medium tabular-nums', galleryLayout === index ? 'border-navy-700 bg-navy-700 text-white' : 'border-line bg-white text-ink-soft hover:bg-navy-50')}>
+                  {index + 1}
+                </button>
+              ))}
+            </div>
+            <div className="mt-4 overflow-hidden rounded-lg border border-line">
+              <iframe key={`${e.id}-${galleryLayout}`} title={`Quotation design ${galleryLayout + 1}`} src={`/api/estimates/${e.id}/preview?layout=${galleryLayout}`} className="h-[75vh] w-full bg-white" />
+            </div>
+          </section>
+        ) : (
+          <div className="card mt-4 overflow-hidden">
+            <iframe key={previewKey} title="Quotation preview" src={`/api/estimates/${e.id}/preview`} className="h-[75vh] w-full bg-white" />
+          </div>
+        )
       ) : (
         <div className="mt-4 space-y-5">
           <HeaderCard e={e} c={c} setC={setC} editable={editable} madeIso={madeIso} canSaveDefault={me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN'} saveHeaderAsDefault={saveHeaderAsDefault} onSaveDefaultChange={(checked) => { setSaveHeaderAsDefault(checked); setDirty(true); }} />

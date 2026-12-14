@@ -240,11 +240,28 @@ tr.grand td{border-top:2px solid #5c2d66;border-bottom:2px solid #5c2d66;backgro
 .items th{background:#f7f3f0;color:#4e3629;border-top:2px solid #4e3629;border-bottom:2px solid #4e3629}
 tr.grand td{border-top:2px solid #4e3629;border-bottom:2px solid #4e3629;background:#f7f3f0}`,
   ];
+  // Ten distinct page structures × five accessible color systems = fifty quotation designs.
+  // The MIT-licensed open-source invoice/quotation references are documented in docs/quotation-template-sources.md.
+  const layoutPalettes = [
+    { accent: '#0f5257', tint: '#edf6f6', line: '#a9cbcd' },
+    { accent: '#243f73', tint: '#eff3fa', line: '#b8c7df' },
+    { accent: '#37623b', tint: '#f0f6ef', line: '#bfd0bc' },
+    { accent: '#7a263a', tint: '#faf0f2', line: '#d9bec5' },
+    { accent: '#8c4318', tint: '#fbf3ee', line: '#d8b49d' },
+  ];
+  const quotationLayouts = draftLayouts.flatMap((structure) => layoutPalettes.map((palette) => `${structure}
+.hd{border-color:${palette.accent}!important;background-color:${palette.tint}!important}
+.org h1,.title,.words b,.box .lbl{color:${palette.accent}!important}
+.title{border-color:${palette.accent}!important;background-color:${palette.tint}!important}
+.box{border-color:${palette.line}!important}
+.items th{border-color:${palette.accent}!important;background-color:${palette.accent}!important;color:#fff!important}
+.items td,.items th{border-color:${palette.line}!important}
+tr.grand td{border-color:${palette.accent}!important;background-color:${palette.tint}!important}`));
   // A saved style stays consistent across preview, PDF and purchase-file renders.
   // Legacy estimates without a saved choice use a stable number-based fallback.
-  const fallbackLayout = [...numberText].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 0) % draftLayouts.length;
+  const fallbackLayout = [...numberText].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 0) % quotationLayouts.length;
   const layout = d.kind === 'ESTIMATE'
-    ? Number.isInteger(d.draftLayout) && d.draftLayout! >= 0 && d.draftLayout! < draftLayouts.length ? d.draftLayout! : fallbackLayout
+    ? Number.isInteger(d.draftLayout) && d.draftLayout! >= 0 && d.draftLayout! < quotationLayouts.length ? d.draftLayout! : fallbackLayout
     : 0;
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(d.title)} ${esc(numberText)}</title><style>
 ${fonts()}
@@ -287,7 +304,7 @@ thead { display: table-header-group; } tr { page-break-inside: avoid; }
 .lock { font-size: 7pt; }
 .foot { margin-top: 14px; font-size: 8pt; color: ${th.muted}; text-align: center; }
 .wm { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 80pt; color: rgba(20,48,90,.06); transform: rotate(-28deg); font-weight: 700; z-index: -1; }
-${d.kind === 'ESTIMATE' ? draftLayouts[layout] : ''}
+${d.kind === 'ESTIMATE' ? quotationLayouts[layout] : ''}
 </style></head><body${d.kind === 'ESTIMATE' ? ` data-draft-layout="${layout}"` : ''}>
 ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" style="color:rgba(180,35,24,.08)">CANCELLED</div>` : ''}
 <div class="hd">
@@ -413,7 +430,7 @@ export function renderComparisonHtml(o: {
     return `<table class="comparison"><thead>
 <tr><td class="h1" colspan="${3 + n}" style="color:${th.primary}">${esc(o.heading.toUpperCase())}</td></tr>
 <tr><td class="h2" colspan="${3 + n}">Rate Comparison Statement</td></tr>
-<tr><td colspan="3">Indent No: ${esc(o.indentNo ?? '')}</td><td colspan="${n}" class="r">Date: ${esc(displayDate(o.preparedOn))}</td></tr>
+<tr><td colspan="3">Indent No: ${esc(o.indentNo ?? '')}</td><td colspan="${n}"></td></tr>
 <tr><td colspan="3">Indent Date: ${o.indentDate ? esc(displayDate(o.indentDate)) : ''}<br>Department: ${esc(o.department ?? '')}</td><td colspan="${n}" class="c">Quotations (rate per unit, &#8377;)</td></tr>
 <tr><th style="width:7%">SL.NO</th><th>Item Description</th><th style="width:10%">Qty</th>${group.map((row) => `<th style="width:${Math.round(42 / n)}%" class="party">${esc(row.party)}${row.statusLabel ? `<br><span class="flag">${esc(row.statusLabel)}</span>` : ''}${row.number ? `<br><span class="flag">${esc(row.number)}</span>` : ''}${row.date ? `<br><span class="flag">${esc(displayDate(row.date))}</span>` : ''}</th>`).join('')}</tr>
 </thead><tbody>

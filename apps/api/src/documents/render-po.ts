@@ -56,14 +56,14 @@ export function renderPoClassicHtml(d: RenderDoc & { indentNo?: string | null; i
 
   const rows = d.lines
     .map((l, i) => {
-      const sub = [l.indentNo ? `Indent: ${esc(l.indentNo)}` : '', l.period ? esc(l.period) : '', l.billRef ? `Bill ${esc(l.billRef)}` : '', l.remarks ? esc(l.remarks) : ''].filter(Boolean).join(' · ');
+      const sub = [l.indentNo ? `Indent: ${esc(l.indentNo)}` : '', l.period ? esc(l.period) : '', l.remarks ? esc(l.remarks) : ''].filter(Boolean).join(' · ');
       const desc = `<td>${nl(l.description.toUpperCase())}${sub ? `<div class="sub">${sub}</div>` : ''}</td>`;
       return `<tr>${cols.map((c) => (c.td ? c.td(l, i) : desc)).join('')}<td class="r">${(l as any).amountOverride ? '&#128274; ' : ''}${money(d.totals.lineAmounts[i])}</td></tr>`;
     })
     .join('');
 
   const sumRow = (k: string, v: string) => `<tr class="sum">${nCols > 2 ? `<td colspan="${nCols - 2}" class="blank"></td>` : ''}<td class="r k">${k}</td><td class="r v">${v}</td></tr>`;
-  const charges = d.charges.map((c) => sumRow(esc(c.label.toUpperCase()) + (c.taxable ? '' : ' (NO GST)'), money(c.amount))).join('');
+  const charges = d.charges.map((c) => sumRow(esc(c.label.replace(/\s*\(bill [^)]*\)\s*$/i, "").toUpperCase()) + (c.taxable ? '' : ' (NO GST)'), money(c.amount))).join('');
   const gst = d.totals.taxRows
     .filter((r) => r.cgst || r.sgst || r.igst)
     .map((r) => sumRow(intra ? `GST ${qty(r.rate)}%` : `IGST ${qty(r.rate)}%`, money(intra ? r.cgst + r.sgst : r.igst)))

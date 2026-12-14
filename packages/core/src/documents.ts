@@ -79,7 +79,7 @@ export interface EntityQuotationContent {
   sourceShop?: { name: string; address?: string | null; gstin?: string | null } | null;
   /** GST is omitted from quotation totals and printout unless explicitly included. */
   includeGst?: boolean;
-  /** Saved selection from the ten reusable quotation designs. */
+  /** Saved selection from the fifty site-rotated quotation designs. */
   draftLayout?: number;
   subject?: string | null;
   /** Printed date of an internal estimate when moved later than the day it was made (never earlier) */

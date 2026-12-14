@@ -125,7 +125,7 @@ export function sanitizeQuotationContent(c: any, prev: EntityQuotationContent): 
     to: party(c.to),
     sourceShop: c.sourceShop ? { name: String(c.sourceShop.name ?? '').slice(0, 300), address: str(c.sourceShop.address, 1000), gstin: str(c.sourceShop.gstin, 15)?.toUpperCase() ?? null } : null,
     includeGst: c.includeGst === true,
-    ...(Number.isInteger(prev.draftLayout) && prev.draftLayout! >= 0 && prev.draftLayout! < 10 ? { draftLayout: prev.draftLayout } : {}),
+    ...(Number.isInteger(prev.draftLayout) && prev.draftLayout! >= 0 && prev.draftLayout! < 50 ? { draftLayout: prev.draftLayout } : {}),
     subject: str(c.subject, 500),
     referenceText: str(c.referenceText, 500),
     referenceDate: isoDate(c.referenceDate),

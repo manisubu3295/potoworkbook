@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Res } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
 import { ApiTags } from '@nestjs/swagger';
 import { copyLines, displayDate, EntityQuotationContent, OrderContent, toLocalIso } from '@pow/core';
@@ -23,6 +23,7 @@ import { NumberingService } from '../numbering/numbering.service';
 /** The only titles an estimate may carry: it stays the organisation's internal document, never a quotation. */
 const ESTIMATE_TITLES = ['QUOTATION', 'RATE STATEMENT'];
 const MAX_PER_PURCHASE = 10;
+const QUOTATION_LAYOUT_COUNT = 50;
 
 /** Quotation GST is opt-in; when off, both the printed and stored total exclude tax. */
 function estimateTotals(content: EntityQuotationContent) {
@@ -152,26 +153,36 @@ export class EstimateController {
   private async save(u: AuthUser, content: EntityQuotationContent, to: { entityId: string; districtId: string; siteId: string; billId: string | null; orderId: string | null }) {
     const totals = estimateTotals(content);
     const e = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'draft-layout:' + (to.billId ?? to.orderId)}))::text`;
+      // Serialize layout selection across this site so two new quotations cannot get the same design.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'draft-layout-site:' + to.siteId}))::text`;
       const count = await tx.estimate.count({ where: to.billId ? { billId: to.billId } : { orderId: to.orderId } });
       if (count >= MAX_PER_PURCHASE) throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`);
-      const where = to.billId ? { billId: to.billId } : { orderId: to.orderId };
-      const previous = await tx.estimate.findMany({ where, select: { id: true, content: true }, orderBy: { createdAt: 'asc' } });
-      const used = new Set<number>();
-      for (const row of previous) {
-        const old = row.content as unknown as EntityQuotationContent;
-        if (Number.isInteger(old.draftLayout) && old.draftLayout! >= 0 && old.draftLayout! < 10) used.add(old.draftLayout!);
+      const siteLayouts = await tx.$queryRaw<{ layout: number }[]>`
+        SELECT DISTINCT (e."content"->>'draftLayout')::int AS layout
+        FROM "Estimate" e
+        LEFT JOIN "Bill" b ON b."id" = e."billId"
+        LEFT JOIN "Order" o ON o."id" = e."orderId"
+        WHERE (b."siteId" = ${to.siteId} OR o."siteId" = ${to.siteId})
+          AND e."content" ? 'draftLayout'
+          AND e."content"->>'draftLayout' ~ '^[0-9]+$'
+      `;
+      const used = new Set(siteLayouts.map((row) => row.layout).filter((layout) => layout >= 0 && layout < QUOTATION_LAYOUT_COUNT));
+      let available = Array.from({ length: QUOTATION_LAYOUT_COUNT }, (_, i) => i).filter((i) => !used.has(i));
+      if (!available.length) {
+        const latest = await tx.$queryRaw<{ layout: number }[]>`
+          SELECT (e."content"->>'draftLayout')::int AS layout
+          FROM "Estimate" e
+          LEFT JOIN "Bill" b ON b."id" = e."billId"
+          LEFT JOIN "Order" o ON o."id" = e."orderId"
+          WHERE (b."siteId" = ${to.siteId} OR o."siteId" = ${to.siteId})
+            AND e."content" ? 'draftLayout'
+            AND e."content"->>'draftLayout' ~ '^[0-9]+$'
+          ORDER BY e."createdAt" DESC
+          LIMIT 1
+        `;
+        const last = latest[0]?.layout;
+        available = Array.from({ length: QUOTATION_LAYOUT_COUNT }, (_, i) => i).filter((i) => i !== last);
       }
-      for (const row of previous) {
-        const old = row.content as unknown as EntityQuotationContent;
-        if (Number.isInteger(old.draftLayout) && old.draftLayout! >= 0 && old.draftLayout! < 10) continue;
-        const available = Array.from({ length: 10 }, (_, i) => i).filter((i) => !used.has(i));
-        if (!available.length) break;
-        const layout = available[randomInt(available.length)];
-        await tx.estimate.update({ where: { id: row.id }, data: { content: { ...old, draftLayout: layout } as any } });
-        used.add(layout);
-      }
-      const available = Array.from({ length: 10 }, (_, i) => i).filter((i) => !used.has(i));
       content.draftLayout = available[randomInt(available.length)];
       const created = await tx.estimate.create({ data: { orderId: to.orderId, billId: to.billId, title: content.title, content: content as any, grandTotal: dec(totals.grandTotal), createdById: u.id } });
       const alloc = await this.numbering.allocate(tx, { entityId: to.entityId, districtId: to.districtId, siteId: to.siteId, docType: 'EST', date: created.createdAt, userId: u.id, estimateId: created.id, draftReference: { date: content.estimateDate || toLocalIso(created.createdAt) } });
@@ -271,9 +282,13 @@ export class EstimateController {
   }
 
   @Get('estimates/:id/preview')
-  async preview(@CurrentUser() u: AuthUser, @Param('id') id: string, @Res() res: Response) {
+  async preview(@CurrentUser() u: AuthUser, @Param('id') id: string, @Query('layout') layoutValue: string | undefined, @Res() res: Response) {
     await this.load(u, id);
-    const h = await estimateHtml(this.prisma, this.docs, id);
+    const layout = layoutValue === undefined ? undefined : Number(layoutValue);
+    if (layoutValue !== undefined && (!Number.isInteger(layout) || layout! < 0 || layout! >= QUOTATION_LAYOUT_COUNT)) {
+      throw fail.bad('Quotation layout must be a whole number from 0 to 49.');
+    }
+    const h = await estimateHtml(this.prisma, this.docs, id, layout);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:");
     res.send(h.html);
@@ -291,7 +306,7 @@ export class EstimateController {
   }
 }
 
-export async function estimateHtml(prisma: PrismaService, docs: DocumentsService, id: string) {
+export async function estimateHtml(prisma: PrismaService, docs: DocumentsService, id: string, layoutOverride?: number) {
   const e = await prisma.estimate.findUniqueOrThrow({ where: { id } });
   const o = e.orderId ? await prisma.order.findUniqueOrThrow({ where: { id: e.orderId } }) : null;
   const b = !o && e.billId ? await prisma.bill.findUniqueOrThrow({ where: { id: e.billId } }) : null;
@@ -328,7 +343,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   const totals = estimateTotals(c);
   const doc: RenderDoc = {
     kind: 'ESTIMATE',
-    draftLayout: c.draftLayout,
+    draftLayout: layoutOverride ?? c.draftLayout,
     title: c.title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'QUOTATION',
     status: 'APPROVED',
     number: e.number,
