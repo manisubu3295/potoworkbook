@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import useSWR from 'swr';
 import { api, fetcher } from '@/lib/api';
 import { useToast } from '@/components/toast';
+import { useSession } from '@/lib/session';
 import { Button, Field, Input, ListSkeleton, Modal, PageHeader } from '@/components/ui';
 
 interface U {
@@ -19,27 +20,36 @@ interface U {
 }
 
 const ROLE_HELP: Record<U['role'], string> = {
-  SUPER_ADMIN: 'Everything, including users, districts and numbering.',
-  ADMIN: 'Approves, amends and cancels orders; manages templates.',
-  STAFF: 'Uploads bills, checks them and creates draft orders.',
-  VIEWER: 'Read-only. Can export PDFs and see reports.',
+  SUPER_ADMIN: 'Support. Everything, on every district.',
+  ADMIN: 'Every option in the app: bills, quotations, orders (approved ones too), reports, settings and users.',
+  STAFF: 'Old role, no longer used. Pick Admin or Viewer for this person.',
+  VIEWER: 'Sees everything and prints reports. Can change only the dates: indent, bill and quotation dates, even after approval.',
 };
+const ROLE_NAME: Record<U['role'], string> = { SUPER_ADMIN: 'Super Admin', ADMIN: 'Admin', STAFF: 'Staff (pick a new role)', VIEWER: 'Viewer' };
 
 export default function UsersPage() {
   const { data, mutate, isLoading } = useSWR<U[]>('/users', fetcher);
   const { data: districts } = useSWR<any[]>('/districts', fetcher);
   const [edit, setEdit] = useState<(U & { password?: string }) | null>(null);
+  const { me } = useSession();
+  const isSuper = me?.role === 'SUPER_ADMIN';
+  const legacy = data?.filter((u) => u.role === 'STAFF' && u.active) ?? [];
   return (
     <div className="animate-fadeUp">
       <PageHeader
         title="Users"
         back={<Link href="/settings" className="mb-1 inline-block text-sm text-navy-700">← Settings</Link>}
         actions={
-          <Button onClick={() => setEdit({ email: '', name: '', role: 'STAFF', districtIds: [], active: true })}>
+          <Button onClick={() => setEdit({ email: '', name: '', role: 'ADMIN', districtIds: [], active: true })}>
             <Plus className="h-4 w-4" /> Add user
           </Button>
         }
       />
+      {legacy.length > 0 && (
+        <p className="mb-3 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">
+          {legacy.length === 1 ? '1 user still has' : `${legacy.length} users still have`} the old Staff role: {legacy.map((u) => u.name).join(', ')}. Open each one and pick Admin or Viewer.
+        </p>
+      )}
       {isLoading ? (
         <ListSkeleton />
       ) : (
@@ -59,22 +69,24 @@ export default function UsersPage() {
                   {u.lockedUntil && new Date(u.lockedUntil) > new Date() && <span className="chip ml-1 bg-danger-bg text-danger">locked</span>}
                 </p>
                 <p className="truncate text-sm text-ink-muted">
-                  {u.email} · {u.role.replace('_', ' ').toLowerCase()} · {u.role === 'SUPER_ADMIN' ? 'all districts' : `${u.districtIds.length} district(s)`}
+                  {u.email} · <span className={u.role === 'STAFF' ? 'font-medium text-danger' : undefined}>{ROLE_NAME[u.role]}</span> · {u.role === 'SUPER_ADMIN' ? 'all districts' : `${u.districtIds.length} district(s)`}
                 </p>
               </div>
-              <button aria-label={`Edit ${u.name}`} className="rounded-lg p-3 text-navy-700 hover:bg-navy-50" onClick={() => setEdit({ ...u })}>
-                <Pencil className="h-4 w-4" />
-              </button>
+              {(isSuper || u.role !== 'SUPER_ADMIN') && (
+                <button aria-label={`Edit ${u.name}`} className="rounded-lg p-3 text-navy-700 hover:bg-navy-50" onClick={() => setEdit({ ...u })}>
+                  <Pencil className="h-4 w-4" />
+                </button>
+              )}
             </li>
           ))}
         </ul>
       )}
-      {edit && <UserEditor user={edit} districts={districts ?? []} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); mutate(); }} />}
+      {edit && <UserEditor isSuper={isSuper} user={edit} districts={districts ?? []} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); mutate(); }} />}
     </div>
   );
 }
 
-function UserEditor({ user, districts, onClose, onSaved }: { user: U & { password?: string }; districts: any[]; onClose: () => void; onSaved: () => void }) {
+function UserEditor({ isSuper, user, districts, onClose, onSaved }: { isSuper: boolean; user: U & { password?: string }; districts: any[]; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [u, setU] = useState(user);
   const [busy, setBusy] = useState(false);
@@ -121,15 +133,15 @@ function UserEditor({ user, districts, onClose, onSaved }: { user: U & { passwor
         <Field label="Email">
           <Input type="email" disabled={!!u.id} value={u.email} onChange={(e) => setU({ ...u, email: e.target.value })} />
         </Field>
-        <Field label={u.id ? 'New password (optional)' : 'Password'} help="At least 8 characters with letters and numbers.">
+        <Field label={u.id ? 'Reset password (optional)' : 'Password'} help={u.id ? 'Type a new password to reset it, then tell the person. At least 8 characters with letters and numbers.' : 'At least 8 characters with letters and numbers.'}>
           <Input type="password" autoComplete="new-password" value={u.password ?? ''} onChange={(e) => setU({ ...u, password: e.target.value })} />
         </Field>
         <Field label="Role" help={ROLE_HELP[u.role]}>
           <select className="input" value={u.role} onChange={(e) => setU({ ...u, role: e.target.value as U['role'] })}>
-            <option value="STAFF">Staff</option>
+            {u.role === 'STAFF' && <option value="STAFF" disabled>Staff (old role): pick one below</option>}
             <option value="ADMIN">Admin</option>
             <option value="VIEWER">Viewer</option>
-            <option value="SUPER_ADMIN">Super Admin</option>
+            {(isSuper || u.role === 'SUPER_ADMIN') && <option value="SUPER_ADMIN">Super Admin (support)</option>}
           </select>
         </Field>
         {u.id && (

@@ -51,6 +51,8 @@ interface BillResponse {
   confidenceThreshold: number;
   aiAvailable: boolean;
   canEdit: boolean;
+  /** the date alone may be corrected (Admins, Viewers), even once an order is made or approved */
+  canEditDate?: boolean;
   logs: { path: string; gateOk: boolean; detail: any; createdAt: string }[];
 }
 
@@ -195,6 +197,18 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
   const confirm = (keys: string[]) => setData((d) => ({ ...d, confirmed: [...new Set([...(d.confirmed ?? []), ...keys])] }));
 
   const setHeader = (k: string, v: string | null) => setData((d) => ({ ...d, header: { ...d.header, [k]: v } }));
+  /** Date-only correction when the rest of the bill is locked: saved straight away, on its own. */
+  const dateOnly = !editable && !!bill.canEditDate;
+  const saveDateOnly = async (v: string) => {
+    setDataRaw((d) => ({ ...d, header: { ...d.header, billDate: v || null } }));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v.slice(0, 4) < '2000') return; // half-typed
+    try {
+      await api(`/bills/${bill.id}/date`, { method: 'PUT', json: { billDate: v } });
+      toast.ok('Date saved');
+    } catch (e) {
+      toast.error(e);
+    }
+  };
   const setLine = (lid: string, patch: Partial<Line>) => setData((d) => ({ ...d, lines: d.lines.map((l) => (l.id === lid ? { ...l, ...patch } : l)) }));
   const removeLine = (lid: string) => {
     const before = data;
@@ -406,11 +420,11 @@ function Review({ bill, reload }: { bill: BillResponse; reload: () => void }) {
                       type={f.key === 'billDate' ? 'date' : 'text'}
                       max={f.key === 'billDate' ? new Date().toISOString().slice(0, 10) : undefined}
                       value={v ?? ''}
-                      readOnly={!editable}
+                      readOnly={!editable && !(dateOnly && f.key === 'billDate')}
                       autoCapitalize={['vendorGstin', 'partyGstin', 'vehicleNo'].includes(f.key) ? 'characters' : undefined}
                       inputMode={f.key === 'vendorPhone' ? 'tel' : undefined}
                       onFocus={() => setFocusBox(info.box ?? null)}
-                      onChange={(e) => setHeader(f.key, ['vendorGstin', 'partyGstin'].includes(f.key) ? e.target.value.toUpperCase() : e.target.value)}
+                      onChange={(e) => (dateOnly && f.key === 'billDate' ? saveDateOnly(e.target.value) : setHeader(f.key, ['vendorGstin', 'partyGstin'].includes(f.key) ? e.target.value.toUpperCase() : e.target.value))}
                     />
                   </FieldShell>
                 );

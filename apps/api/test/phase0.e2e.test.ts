@@ -39,9 +39,21 @@ describe('auth', () => {
 });
 
 describe('roles and district scope', () => {
-  it('only Super Admin manages users', async () => {
+  it('Admins manage users and reset passwords, but never a Super Admin; Viewers cannot', async () => {
     const admin = await makeUser(ctx, 'ADMIN', ['KK']);
-    expect((await ctx.http().get('/users').set(auth(admin.token))).status).toBe(403);
+    const other = await makeUser(ctx, 'ADMIN', ['KK']);
+    const viewer = await makeUser(ctx, 'VIEWER', ['KK']);
+    expect((await ctx.http().get('/users').set(auth(admin.token))).status).toBe(200);
+    expect((await ctx.http().get('/users').set(auth(viewer.token))).status).toBe(403);
+    // reset another admin's password
+    expect((await ctx.http().patch(`/users/${other.id}`).set(auth(admin.token)).send({ password: 'NewPassw0rd9' })).status).toBe(200);
+    expect(await ctx.login(other.email, 'NewPassw0rd9')).toBeTruthy();
+    // no Super Admin powers
+    expect((await ctx.http().patch(`/users/${other.id}`).set(auth(admin.token)).send({ role: 'SUPER_ADMIN' })).status).toBe(403);
+    const sa = await ctx.prisma.user.findFirstOrThrow({ where: { role: 'SUPER_ADMIN' } });
+    expect((await ctx.http().patch(`/users/${sa.id}`).set(auth(admin.token)).send({ password: 'Hijack12345' })).status).toBe(403);
+    // the Staff role is no longer handed out
+    expect((await ctx.http().post('/users').set(auth(admin.token)).send({ email: `s${Date.now()}@test.local`, name: 'S', role: 'STAFF', password: 'Passw0rd123' })).status).toBe(400);
   });
 
   it('staff sees only assigned districts', async () => {
@@ -186,10 +198,10 @@ describe('numbering', () => {
     expect((await ctx.http().put(`/sites/${a.id}/numbering`).set(auth(staff.token)).send({ PO: 90 })).status).toBe(403);
   });
 
-  it('admin (not super admin) cannot set the next number', async () => {
-    const admin = await makeUser(ctx, 'ADMIN', ['TN']);
+  it('a viewer cannot set the next number (Admins have every option)', async () => {
+    const viewer = await makeUser(ctx, 'VIEWER', ['TN']);
     const tn = await ctx.prisma.district.findFirstOrThrow({ where: { code: 'TN' } });
-    expect((await ctx.http().put(`/districts/${tn.id}/numbering/PO`).set(auth(admin.token)).send({ nextValue: 500 })).status).toBe(403);
+    expect((await ctx.http().put(`/districts/${tn.id}/numbering/PO`).set(auth(viewer.token)).send({ nextValue: 500 })).status).toBe(403);
   });
 
   it('issued numbers cannot be deleted', async () => {

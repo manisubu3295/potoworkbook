@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { AlertTriangle, BadgeCheck, ChevronLeft, ChevronRight, Copy, Eye, FileDown, FileSpreadsheet, History, Lock, MessageCircle, Paperclip, Pencil, Plus, Send, Trash2, Undo2, X } from 'lucide-react';
+import { AlertTriangle, BadgeCheck, CalendarDays, ChevronLeft, ChevronRight, Copy, Eye, FileDown, FileSpreadsheet, History, Lock, MessageCircle, Paperclip, Pencil, Plus, Send, Trash2, Undo2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -13,6 +13,7 @@ import { loadDraft } from '@/lib/offline';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
 import { EstimateList, EstimateRow } from '@/components/EstimateList';
+import { ArrangeReports } from '@/components/ReportSections';
 import { DocEditor, totalsOf } from '@/components/doc/DocEditor';
 import { inr } from '@/components/review/model';
 import { Button, ConfirmDialog, EmptyState, Field, Modal, Skeleton, StatusBadge, Stepper } from '@/components/ui';
@@ -50,6 +51,9 @@ interface OrderResponse {
   createdByName?: string;
   approvedByName?: string;
   canEdit: boolean;
+  canEditDates?: boolean;
+  canEditOrderDate?: boolean;
+  canArrangeFile?: boolean;
   canApprove: boolean;
   canAmend: boolean;
   canCancel: boolean;
@@ -64,6 +68,45 @@ interface Doc {
 }
 
 const fmt = (d: string | null | undefined) => displayDate(d) || '—';
+
+/**
+ * A date that saves on its own. A half-typed date is ignored (the browser reports it as empty); a date is cleared
+ * only with the clear button.
+ */
+function DateBox({ label, help, value, canEdit, busy, onSave, clearable, max }: { label: string; help?: string; value: string | null; canEdit: boolean; busy?: boolean; onSave: (v: string | null) => void; clearable?: boolean; max?: string }) {
+  const [v, setV] = useState(value ?? '');
+  useEffect(() => setV(value ?? ''), [value]);
+  if (!canEdit)
+    return (
+      <Field label={label} help={help}>
+        <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
+          <Lock className="h-4 w-4" /> {fmt(value)}
+        </div>
+      </Field>
+    );
+  return (
+    <Field label={label} help={help}>
+      <div className="flex gap-1">
+        <input
+          type="date"
+          className={clsx('input', busy && 'opacity-60')}
+          value={v}
+          max={max}
+          disabled={busy}
+          onChange={(e) => {
+            setV(e.target.value);
+            if (e.target.value && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value) && e.target.value.slice(0, 4) >= '2000') onSave(e.target.value);
+          }}
+        />
+        {clearable && value && (
+          <button aria-label={`Clear ${label.toLowerCase()}`} className="rounded-lg px-2 text-ink-muted hover:text-danger" disabled={busy} onClick={() => onSave(null)}>
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+    </Field>
+  );
+}
 const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 export default function OrderPage() {
@@ -78,24 +121,26 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
   const router = useRouter();
   const toast = useToast();
   const { me, can } = useSession();
-  const [amending, setAmending] = useState(false);
-  const editable = order.canEdit || amending;
+  const editable = order.canEdit;
+  const [orderDate, setOrderDate] = useState(() => toLocalIso(new Date(order.docDate)));
+  const [dateBusy, setDateBusy] = useState<string | null>(null);
   const [doc, setDoc] = useState<Doc>(() => ({
     content: order.content,
     billDate: order.billDate ? order.billDate.slice(0, 10) : null,
     templateId: order.template?.templateId ?? null,
     noQuotationReason: order.noQuotationReason,
   }));
-  const [view, setView] = useState<'edit' | 'preview'>(order.canEdit ? 'edit' : 'preview');
+  const [view, setView] = useState<'edit' | 'preview'>(order.canEdit || order.canEditDates ? 'edit' : 'preview');
   const [previewKey, setPreviewKey] = useState(0);
-  const [confirm, setConfirm] = useState<null | 'approve' | 'cancel' | 'return' | 'amend'>(null);
+  const [confirm, setConfirm] = useState<null | 'approve' | 'cancel' | 'return'>(null);
   const [busy, setBusy] = useState(false);
   const save = useAutosave<Doc>(
     `order:${order.id}`,
     `/orders/${order.id}`,
-    (d) => ({ content: d.content, templateId: d.templateId ?? undefined, noQuotationReason: d.noQuotationReason, ...(order.billDateLocked ? {} : { billDate: d.billDate }) }),
+    // dates are saved on their own (Dates card), so they can be corrected at any stage
+    (d) => ({ content: d.content, templateId: d.templateId ?? undefined, noQuotationReason: d.noQuotationReason }),
     doc,
-    order.canEdit && !amending,
+    order.canEdit,
     (r) => {
       if (r?.status && r.status !== order.status) reload();
       // the server may set "PACKING & FORWARDING : Included" from a freight / L & F charge: show it
@@ -120,7 +165,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
   }, []);
 
   const change = (fn: (d: Doc) => Doc) => {
-    if (order.canEdit && !amending) save.markDirty();
+    if (order.canEdit) save.markDirty();
     setDoc(fn);
   };
   const setC = (patch: Partial<OrderContent>) => change((d) => ({ ...d, content: { ...d.content, ...patch } }));
@@ -131,7 +176,26 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
 
   const flush = async () => {
     if (!save.isDirty()) return;
-    await api(`/orders/${order.id}`, { method: 'PUT', json: { content: doc.content, templateId: doc.templateId ?? undefined, noQuotationReason: doc.noQuotationReason, ...(order.billDateLocked ? {} : { billDate: doc.billDate }) } });
+    await api(`/orders/${order.id}`, { method: 'PUT', json: { content: doc.content, templateId: doc.templateId ?? undefined, noQuotationReason: doc.noQuotationReason } });
+  };
+
+  /** A date is saved straight away, on its own: Admins and Viewers may correct dates even after approval. */
+  type DateKey = 'orderDate' | 'billDate' | 'indentDate' | 'referenceDate';
+  const dateValue: Record<DateKey, string | null> = { orderDate, billDate: doc.billDate, indentDate: c.indentDate ?? null, referenceDate: c.referenceDate ?? null };
+  const saveDate = async (key: DateKey, value: string | null) => {
+    if ((dateValue[key] ?? null) === value) return;
+    setDateBusy(key);
+    try {
+      const r = await api<{ docDate: string; billDate: string | null; indentDate: string | null; referenceDate: string | null }>(`/orders/${order.id}/dates`, { method: 'PUT', json: { [key]: value } });
+      if (r.docDate) setOrderDate(toLocalIso(new Date(r.docDate)));
+      setDoc((d) => ({ ...d, billDate: r.billDate ?? null, content: { ...d.content, indentDate: r.indentDate ?? null, referenceDate: r.referenceDate ?? null } }));
+      setPreviewKey((k) => k + 1);
+      toast.ok('Date saved');
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setDateBusy(null);
+    }
   };
   const act = async (path: string, body?: unknown, ok?: string) => {
     setBusy(true);
@@ -176,7 +240,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
           <h1 className="h-page truncate tabular-nums">{name}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <StatusBadge status={order.status} />
-            {order.canEdit && !amending && <span className={clsx('text-xs', save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
+            {order.canEdit && <span className={clsx('text-xs', save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -206,9 +270,14 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
       {order.returnReason && order.status === 'DRAFT' && (
         <p className="mt-3 rounded-lg border border-attention-ring bg-attention-bg px-3 py-2 text-sm">Sent back by the approver: {order.returnReason}</p>
       )}
-      {amending && (
+      {order.status === 'APPROVED' && order.canEdit && (
         <p className="mt-3 flex items-center gap-2 rounded-lg border border-navy-200 bg-navy-50 px-3 py-2 text-sm">
-          <Pencil className="h-4 w-4" /> You are changing an approved order. The number stays the same; the PDF will show R{order.revision + 1}.
+          <Pencil className="h-4 w-4 shrink-0" /> This order is approved, and you can still change it. Changes save on their own. The number stays the same, and the workbook and reports use the new details. Every change is kept in the history.
+        </p>
+      )}
+      {!order.canEdit && order.canEditDates && (
+        <p className="mt-3 flex items-center gap-2 rounded-lg border border-navy-200 bg-navy-50 px-3 py-2 text-sm">
+          <CalendarDays className="h-4 w-4 shrink-0" /> You can change the dates of this order. Everything else is view only.
         </p>
       )}
 
@@ -220,21 +289,17 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
         </div>
       ) : (
         <div className="mt-4 space-y-5">
-          <section className="card grid gap-4 p-4 sm:grid-cols-2" aria-label="Document">
-            <Field label="Order date" help="Filled in automatically.">
-              <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
-                <Lock className="h-4 w-4" /> {fmt(order.docDate)}
-              </div>
-            </Field>
-            <Field label="Bill date" help={order.billDateLocked ? 'The date on the shop’s bill.' : 'The date on the shop’s bill, if there is one.'}>
-              {order.billDateLocked ? (
-                <div className="input flex items-center gap-2 bg-navy-50/40 text-ink-soft">
-                  <Lock className="h-4 w-4" /> {fmt(doc.billDate)}
-                </div>
-              ) : (
-                <input type="date" className="input" value={doc.billDate ?? ''} max={todayIso()} readOnly={!order.canEdit} onChange={(e) => change((d) => ({ ...d, billDate: e.target.value || null }))} />
-              )}
-            </Field>
+          <section className="card p-4" aria-labelledby="dates-h">
+            <h2 id="dates-h" className="h-section">
+              Dates
+            </h2>
+            <p className="help">Each date saves as soon as you change it, even after approval.</p>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <DateBox label={`${isWO ? 'WO' : 'PO'} date`} help={order.canEditOrderDate ? 'The date printed on the order.' : 'Only an Admin can change this.'} value={orderDate} canEdit={!!order.canEditOrderDate} busy={dateBusy === 'orderDate'} onSave={(v) => saveDate('orderDate', v)} />
+              <DateBox label="Bill date" help={order.billDateLocked ? 'The date on the shop’s bill. The bill takes the new date too.' : 'The date on the shop’s bill, if there is one.'} value={doc.billDate} max={todayIso()} canEdit={!!order.canEditDates} clearable={!order.billDateLocked} busy={dateBusy === 'billDate'} onSave={(v) => saveDate('billDate', v)} />
+              <DateBox label="Indent date" value={c.indentDate ?? null} canEdit={!!order.canEditDates} clearable busy={dateBusy === 'indentDate'} onSave={(v) => saveDate('indentDate', v)} />
+              <DateBox label="Quotation (reference) date" help="Printed with the reference line." value={c.referenceDate ?? null} canEdit={!!order.canEditDates} clearable busy={dateBusy === 'referenceDate'} onSave={(v) => saveDate('referenceDate', v)} />
+            </div>
           </section>
 
           <section className="card space-y-3 p-4" aria-labelledby="vendor-h">
@@ -283,25 +348,12 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
                 </select>
               </Field>
             )}
-            <div className="grid gap-3 sm:grid-cols-[1fr_180px]">
-              <Field label="Reference line" help="For example: With reference to your quotation">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Reference line" help="For example: With reference to your quotation. The date is under Dates." className="sm:col-span-2">
                 <input className="input" value={c.referenceText ?? ''} readOnly={!editable} onChange={(e) => setC({ referenceText: e.target.value || null })} />
-              </Field>
-              <Field label="Reference date">
-                <div className="flex gap-1">
-                  <input type="date" className="input" value={c.referenceDate ?? ''} readOnly={!editable} onChange={(e) => setC({ referenceDate: e.target.value || null })} />
-                  {editable && c.referenceDate && (
-                    <button aria-label="Clear reference date" className="rounded-lg px-2 text-ink-muted hover:text-danger" onClick={() => setC({ referenceDate: null })}>
-                      <X className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
               </Field>
               <Field label="Indent no.">
                 <input className="input" value={c.indentNo ?? ''} readOnly={!editable} onChange={(e) => setC({ indentNo: e.target.value || null })} />
-              </Field>
-              <Field label="Indent date">
-                <input className="input" type="date" value={c.indentDate ?? ''} readOnly={!editable} onChange={(e) => setC({ indentDate: e.target.value || null })} />
               </Field>
               <Field label="Indent heading" help="Top line of the purchase indent page">
                 <input className="input" placeholder="MATA AMRITANANDAMAYI MATH" value={c.indentHeading ?? ''} readOnly={!editable} onChange={(e) => setC({ indentHeading: e.target.value || null })} />
@@ -506,14 +558,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
             </p>
             <p className="text-lg font-semibold tabular-nums">{inr(totals.grandTotal)}</p>
           </div>
-          {amending ? (
-            <>
-              <Button variant="secondary" onClick={() => (setAmending(false), setDoc({ ...doc, content: order.content }))}>
-                Undo changes
-              </Button>
-              <Button onClick={() => setConfirm('amend')}>Save changes</Button>
-            </>
-          ) : (
+          {(
             <>
               {order.status !== 'DRAFT' && order.status !== 'PENDING_APPROVAL' && (
                 <Button
@@ -534,11 +579,6 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
               {order.canCancel && (
                 <Button variant="ghost" className="text-danger" onClick={() => setConfirm('cancel')}>
                   Cancel order
-                </Button>
-              )}
-              {order.canAmend && (
-                <Button variant="secondary" onClick={() => (setAmending(true), setView('edit'))}>
-                  <Pencil className="h-4 w-4" /> Change
                 </Button>
               )}
               {order.canApprove && (
@@ -583,17 +623,6 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
         onClose={() => setConfirm(null)}
       />
       <ReasonDialog open={confirm === 'return'} title="Send back for corrections?" body="The person who made it can correct it and send it again." label="Send back" onSubmit={(reason) => act('return', { reason }, 'Sent back')} onClose={() => setConfirm(null)} />
-      <ReasonDialog
-        open={confirm === 'amend'}
-        title="Save the changes?"
-        body={`The number stays the same and the PDF shows R${order.revision + 1}. The workbook is corrected.`}
-        label="Save changes"
-        onSubmit={async (reason) => {
-          const r = await act('amend', { reason, content: doc.content }, 'Changes saved');
-          if (r) setAmending(false);
-        }}
-        onClose={() => setConfirm(null)}
-      />
     </div>
   );
 }
@@ -756,6 +785,7 @@ function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange
           Download everything
         </h2>
         <div className="flex flex-wrap gap-2">
+          <ArrangeReports orderId={order.id} saved={(order.content as any)?.fileSections} canArrange={!!order.canArrangeFile} onSaved={() => onChange()} />
           <a href={`/api/orders/${order.id}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
             <FileDown className="h-4 w-4" /> PDF
           </a>
@@ -765,7 +795,7 @@ function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange
         </div>
       </div>
       <p className="help mt-1">
-        Quotation, bill, {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook in one file.
+        Quotation, bill, {order.type === 'WO' ? 'work order' : 'purchase order'} and workbook in one file. It is made fresh from the latest details each time you download it{order.canArrangeFile ? '. Use Arrange reports to change the order of the sections' : ''}.
       </p>
 
       <h3 className="mt-4 text-sm font-semibold">Quotations</h3>

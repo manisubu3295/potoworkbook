@@ -21,6 +21,8 @@ interface EstimateResponse {
   createdAt: string;
   content: EntityQuotationContent;
   editable: boolean;
+  /** the date alone may be corrected (Admins, Viewers), even after the order is approved */
+  canEditDate?: boolean;
   order: { id: string; type: 'PO' | 'WO'; status: string; number: string | null; revision: number } | null;
   billId: string | null;
   defaultHeader: EstimateHeader | null;
@@ -41,7 +43,7 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
   const toast = useToast();
   const { me } = useSession();
   const [c, setC0] = useState<EntityQuotationContent>(() => ({ ...e.content, sourceShop: e.shops?.find((shop) => shop.name.toLocaleLowerCase() === e.content.sourceShop?.name?.toLocaleLowerCase()) ?? null }));
-  const [view, setView] = useState<'edit' | 'preview'>(e.editable ? 'edit' : 'preview');
+  const [view, setView] = useState<'edit' | 'preview'>(e.editable || e.canEditDate ? 'edit' : 'preview');
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryLayout, setGalleryLayout] = useState(e.content.draftLayout ?? 0);
   const [previewKey, setPreviewKey] = useState(0);
@@ -145,7 +147,7 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
         )
       ) : (
         <div className="mt-4 space-y-5">
-          <HeaderCard e={e} c={c} setC={setC} editable={editable} madeIso={madeIso} canSaveDefault={me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN'} saveHeaderAsDefault={saveHeaderAsDefault} onSaveDefaultChange={(checked) => { setSaveHeaderAsDefault(checked); setDirty(true); }} />
+          <HeaderCard e={e} c={c} setC={setC} editable={editable} madeIso={madeIso} canSaveDefault={me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN'} saveHeaderAsDefault={saveHeaderAsDefault} onSaveDefaultChange={(checked) => { setSaveHeaderAsDefault(checked); setDirty(true); }} onDateSaved={(estimateDate) => { setC0((x) => ({ ...x, estimateDate } as EntityQuotationContent)); setPreviewKey((k) => k + 1); }} />
           <section className="card grid gap-3 p-4 sm:grid-cols-2" aria-label="Quotation details">
             <Field label="Shop name">
               <SearchSelect ariaLabel="Shop name" value={e.shops?.find((shop) => shop.name.toLocaleLowerCase() === c.sourceShop?.name?.toLocaleLowerCase())?.name} options={(e.shops ?? []).map((shop) => ({ value: shop.name, label: shop.name, hint: shop.address ?? undefined }))} disabled={!editable} placeholder="Select a shop from this site’s master" onChange={(name) => { const shop = e.shops.find((item) => item.name === name); if (shop) setC({ sourceShop: shop }); }} />
@@ -264,7 +266,8 @@ const HEADER_FIELDS: { key: keyof EstimateHeader; label: string; help?: string; 
 ];
 
 /** The quotation header: every line is editable, with no logo. */
-function HeaderCard({ e, c, setC, editable, madeIso, canSaveDefault, saveHeaderAsDefault, onSaveDefaultChange }: { e: EstimateResponse; c: EntityQuotationContent; setC: (p: Partial<EntityQuotationContent>) => void; editable: boolean; madeIso: string; canSaveDefault: boolean; saveHeaderAsDefault: boolean; onSaveDefaultChange: (checked: boolean) => void }) {
+function HeaderCard({ e, c, setC, editable, madeIso, canSaveDefault, saveHeaderAsDefault, onSaveDefaultChange, onDateSaved }: { e: EstimateResponse; c: EntityQuotationContent; setC: (p: Partial<EntityQuotationContent>) => void; editable: boolean; madeIso: string; canSaveDefault: boolean; saveHeaderAsDefault: boolean; onSaveDefaultChange: (checked: boolean) => void; onDateSaved?: (estimateDate: string | null) => void }) {
+  const toast = useToast();
   const shop = c.sourceShop?.name?.trim() ? c.sourceShop : null;
   const h: EstimateHeader = shop ? { orgName: shop.name, address: shop.address } : c.header ?? e.defaultHeader ?? { orgName: '' };
   const set = (k: keyof EstimateHeader, v: string) => {
@@ -281,7 +284,25 @@ function HeaderCard({ e, c, setC, editable, madeIso, canSaveDefault, saveHeaderA
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Quotation date">
-          <input className="input" type="date" value={c.estimateDate ?? madeIso} readOnly={!editable} onChange={(ev) => setC({ estimateDate: ev.target.value && ev.target.value !== madeIso ? ev.target.value : null })} />
+          <input
+            className="input"
+            type="date"
+            value={c.estimateDate ?? madeIso}
+            readOnly={!editable && !e.canEditDate}
+            onChange={async (ev) => {
+              const v = ev.target.value;
+              if (editable) return setC({ estimateDate: v && v !== madeIso ? v : null });
+              // date only: saved straight away, on its own
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v.slice(0, 4) < '2000') return;
+              try {
+                await api(`/estimates/${e.id}/date`, { method: 'PUT', json: { estimateDate: v } });
+                toast.ok('Date saved');
+                onDateSaved?.(v !== madeIso ? v : null);
+              } catch (err) {
+                toast.error(err);
+              }
+            }}
+          />
         </Field>
         {HEADER_FIELDS.filter((f) => !shop || f.key === 'orgName' || f.key === 'address').map((f) => (
           <Field key={f.key} label={f.label} help={f.help} className={f.wide ? 'sm:col-span-3' : undefined}>

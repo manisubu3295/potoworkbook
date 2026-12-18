@@ -8,14 +8,23 @@ import { CurrentUser, Roles } from '../common/decorators';
 import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 
-const ROLES: Role[] = ['SUPER_ADMIN', 'ADMIN', 'STAFF', 'VIEWER'];
+/** The three roles: Super Admin (support), Admin (everything) and Viewer (sees all, edits dates only). Staff is a legacy value. */
+const ROLES: Role[] = ['SUPER_ADMIN', 'ADMIN', 'VIEWER'];
+const roleName = (r: Role) => ({ SUPER_ADMIN: 'Super Admin', ADMIN: 'Admin', STAFF: 'Staff', VIEWER: 'Viewer' })[r];
+
+/** Admins manage every user except Super Admins, and cannot make anyone a Super Admin. */
+function assertMayAssign(actor: AuthUser, role: Role | undefined) {
+  if (!role) return;
+  if (!ROLES.includes(role)) throw fail.bad('Pick a role.', 'Admin or Viewer.');
+  if (role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw fail.forbidden('Only a Super Admin can make someone a Super Admin.');
+}
 const publicUser = (u: any) => {
   const { passwordHash, totpSecret, ...rest } = u;
   return { ...rest, districtIds: u.districts?.map((d: any) => d.districtId) ?? [] };
 };
 
 @ApiTags('users')
-@Roles('SUPER_ADMIN')
+@Roles('SUPER_ADMIN', 'ADMIN')
 @Controller('users')
 export class UsersController {
   constructor(private prisma: PrismaService, private audit: AuditService) {}
@@ -29,7 +38,8 @@ export class UsersController {
   @Post()
   async create(@CurrentUser() actor: AuthUser, @Body() body: { email: string; name: string; role: Role; password: string; districtIds?: string[] }) {
     if (!body.email || !body.name) throw fail.bad('Name and email are required.');
-    if (!ROLES.includes(body.role)) throw fail.bad('Pick a role.', 'Super Admin, Admin, Staff or Viewer.');
+    if (!body.role) throw fail.bad('Pick a role.', 'Admin or Viewer.');
+    assertMayAssign(actor, body.role);
     AuthService.checkStrength(body.password);
     const email = body.email.toLowerCase().trim();
     if (await this.prisma.user.findUnique({ where: { email } })) throw fail.conflict('A user with this email already exists.');
@@ -55,9 +65,10 @@ export class UsersController {
   ) {
     const old = await this.prisma.user.findUnique({ where: { id }, include: { districts: true } });
     if (!old) throw fail.notFound('User');
-    if (body.role && !ROLES.includes(body.role)) throw fail.bad('Unknown role.');
-    if (id === actor.id && (body.role && body.role !== 'SUPER_ADMIN' || body.active === false)) {
-      throw fail.bad('You cannot remove your own Super Admin access.', 'Ask another Super Admin to do it.');
+    if (old.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw fail.forbidden('A Super Admin account can be changed only by a Super Admin.');
+    if (body.role && body.role !== old.role) assertMayAssign(actor, body.role);
+    if (id === actor.id && ((body.role && body.role !== old.role) || body.active === false)) {
+      throw fail.bad(`You cannot remove your own ${roleName(old.role)} access.`, 'Ask another admin to do it.');
     }
     if (body.password) AuthService.checkStrength(body.password);
     const user = await this.prisma.$transaction(async (tx) => {

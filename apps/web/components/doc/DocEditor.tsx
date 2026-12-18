@@ -1,6 +1,6 @@
 'use client';
 import clsx from 'clsx';
-import { ArrowDown, ArrowUp, Copy, Lock, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Lock, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { computeTotals, ComputedTotals, DocCharge, DocLine, LineKind, Override } from '@pow/core';
 import { Button, Field, Modal, NumberInput } from '@/components/ui';
@@ -58,6 +58,8 @@ export function DocEditor<T extends EditableContent>({
 }) {
   const t = totalsOf(value);
   const [open, setOpen] = useState<string | null>(null);
+  // "Reorder": arrows on every line, so the print order (indent, PO, estimate, workbook) can be set quickly
+  const [reorder, setReorder] = useState(false);
   const [override, setOverride] = useState<{ key: string; label: string; computed: number; lineId?: string } | null>(null);
 
   const setLine = (id: string, patch: Partial<EditLine>) => onChange((c) => ({ ...c, lines: c.lines.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
@@ -98,7 +100,12 @@ export function DocEditor<T extends EditableContent>({
           </h2>
           {editable && (
             <div className="flex flex-wrap gap-2">
-              {workOrder && (
+              {value.lines.length > 1 && (
+                <Button variant={reorder ? 'primary' : 'ghost'} className="min-h-[40px] text-sm" aria-pressed={reorder} onClick={() => (setReorder((r) => !r), setOpen(null))}>
+                  <ArrowUpDown className="h-4 w-4" /> {reorder ? 'Done' : 'Reorder'}
+                </Button>
+              )}
+              {!reorder && workOrder && (
                 <>
                   <Button variant="ghost" className="min-h-[40px] text-sm" onClick={() => addLine('MACHINE_HIRE')}>
                     <Plus className="h-4 w-4" /> Machine hire
@@ -111,12 +118,15 @@ export function DocEditor<T extends EditableContent>({
                   </Button>
                 </>
               )}
-              <Button variant="secondary" className="min-h-[40px]" onClick={() => addLine(workOrder ? 'LABOUR' : 'ITEM')}>
-                <Plus className="h-4 w-4" /> Add line
-              </Button>
+              {!reorder && (
+                <Button variant="secondary" className="min-h-[40px]" onClick={() => addLine(workOrder ? 'LABOUR' : 'ITEM')}>
+                  <Plus className="h-4 w-4" /> Add line
+                </Button>
+              )}
             </div>
           )}
         </div>
+        {reorder && <p className="help mb-2">Move the lines with the arrows. The indent, order, estimate and workbook print them in this order.</p>}
         {!value.lines.length && <p className="rounded-lg bg-navy-50/60 p-4 text-sm text-ink-muted">No lines yet. Tap “Add line”.</p>}
         <ul className="space-y-2">
           {value.lines.map((l, i) => {
@@ -124,7 +134,8 @@ export function DocEditor<T extends EditableContent>({
             const isOpen = open === l.id;
             return (
               <li key={l.id} className={clsx('rounded-xl border border-line', isOpen && 'ring-1 ring-navy-200')}>
-                <button className="flex min-h-[56px] w-full items-start gap-3 px-3 py-2 text-left" onClick={() => setOpen(isOpen ? null : l.id)} aria-expanded={isOpen}>
+                <div className="flex items-stretch">
+                <button className="flex min-h-[56px] min-w-0 flex-1 items-start gap-3 px-3 py-2 text-left" onClick={() => !reorder && setOpen(isOpen ? null : l.id)} aria-expanded={isOpen}>
                   <span className="mt-0.5 w-6 shrink-0 text-xs tabular-nums text-ink-faint">{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className={clsx('block truncate text-sm font-medium', !l.description && 'text-ink-faint')}>{l.description || 'New line — tap to fill in'}</span>
@@ -141,7 +152,18 @@ export function DocEditor<T extends EditableContent>({
                     {inr(t.lineAmounts[i])}
                   </span>
                 </button>
-                {isOpen && (
+                {reorder && (
+                  <span className="flex shrink-0 items-center gap-0.5 border-l border-line px-1">
+                    <button aria-label={`Move line ${i + 1} up`} className="rounded-lg p-2.5 text-navy-700 hover:bg-navy-50 disabled:opacity-30" disabled={i === 0} onClick={() => move(l.id, -1)}>
+                      <ArrowUp className="h-4 w-4" />
+                    </button>
+                    <button aria-label={`Move line ${i + 1} down`} className="rounded-lg p-2.5 text-navy-700 hover:bg-navy-50 disabled:opacity-30" disabled={i === value.lines.length - 1} onClick={() => move(l.id, 1)}>
+                      <ArrowDown className="h-4 w-4" />
+                    </button>
+                  </span>
+                )}
+                </div>
+                {isOpen && !reorder && (
                   <div className="space-y-3 border-t border-line px-3 py-3">
                     <Field label="Description">
                       <textarea className="input min-h-[44px]" rows={2} value={l.description} readOnly={!editable} onChange={(e) => setLine(l.id, { description: e.target.value })} autoFocus={!l.description} />

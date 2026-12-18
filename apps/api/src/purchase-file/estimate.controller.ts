@@ -216,6 +216,7 @@ export class EstimateController {
       defaultRecipient: site ? siteRecipient(site) : null,
       shops: [...shops.values()],
       editable: this.editable(u, o?.status ?? null),
+      canEditDate: o?.status !== 'CANCELLED' && (u.role !== 'STAFF' || this.editable(u, o?.status ?? null)),
       order: o && { id: o.id, type: o.type, status: o.status, number: o.number, revision: o.revision, siteId: o.siteId },
       billId: e.billId,
     };
@@ -226,6 +227,24 @@ export class EstimateController {
     if (!orderStatus) return true;
     // the estimate is part of the record once the order is approved; only an admin may correct it then
     return orderStatus === 'APPROVED' ? isAdmin(u) : orderStatus !== 'CANCELLED';
+  }
+
+  /** Correct only the quotation's date, at any stage (approved included). Admins and Viewers may do this. */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF', 'VIEWER')
+  @Put('estimates/:id/date')
+  async setDate(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { estimateDate?: string | null }) {
+    const { e, o } = await this.load(u, id);
+    if (o?.status === 'CANCELLED') throw fail.bad('The order for this quotation is cancelled.');
+    if (u.role === 'STAFF' && !this.editable(u, o?.status ?? null)) throw fail.forbidden('This quotation can no longer be edited.');
+    const v = body?.estimateDate;
+    if (v != null && v !== '' && (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(+new Date(v)))) throw fail.bad('The quotation date is not a valid date.');
+    const before = estimateDateOf(e);
+    const made = toLocalIso(e.createdAt);
+    const content = { ...((e.content ?? {}) as any), estimateDate: v && v !== made ? v : null };
+    await this.prisma.estimate.update({ where: { id }, data: { content } });
+    const after = estimateDateOf({ createdAt: e.createdAt, content });
+    await this.audit.log(u, 'EDIT_DATES', 'Estimate', id, { estimateDate: before }, { estimateDate: after });
+    return { ok: true, estimateDate: after };
   }
 
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')

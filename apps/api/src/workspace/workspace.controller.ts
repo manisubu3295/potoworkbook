@@ -31,6 +31,13 @@ const bounds = (fy: string | undefined) => {
  * Entry flow: choose the financial year, then the site, then work inside the site
  * (first-time site setup with addresses; then Purchase Orders or Work Orders).
  */
+/** A comparer for "date-asc" / "date-desc"; any other value keeps the list as it is. */
+function byDate<T>(sort: string | undefined, dateOf: (x: T) => Date) {
+  if (sort !== 'date-asc' && sort !== 'date-desc') return () => 0;
+  const dir = sort === 'date-asc' ? 1 : -1;
+  return (a: T, b: T) => dir * (+dateOf(a) - +dateOf(b));
+}
+
 @ApiTags('workspace')
 @Controller()
 export class WorkspaceController {
@@ -43,7 +50,7 @@ export class WorkspaceController {
     return { options: fyOptions(s.firstFyStart, s.span), current: current.label, settings: s };
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Put('settings/workspace')
   async setYears(@CurrentUser() u: AuthUser, @Body() body: Partial<WorkspaceSettings>) {
     const old = await this.settings.get<WorkspaceSettings>('workspace', DEFAULT_WS);
@@ -84,7 +91,7 @@ export class WorkspaceController {
 
   /** Inside a site: its addresses and the purchases of the chosen year, by type (PO or WO). */
   @Get('workspace/sites/:id')
-  async site(@CurrentUser() u: AuthUser, @Param('id') id: string, @Query('fy') fy?: string, @Query('type') type?: string, @Query('from') from?: string, @Query('to') to?: string) {
+  async site(@CurrentUser() u: AuthUser, @Param('id') id: string, @Query('fy') fy?: string, @Query('type') type?: string, @Query('from') from?: string, @Query('to') to?: string, @Query('sort') sort?: string) {
     const site = await this.prisma.site.findUnique({ where: { id }, include: { district: { include: { entity: true } } } });
     if (!site) throw fail.notFound('The site');
     assertDistrict(u, site.districtId);
@@ -173,8 +180,10 @@ export class WorkspaceController {
           step,
           order: o ? { id: o.id, status: o.status, number: o.number ? `${o.number}${o.revision ? `-R${o.revision}` : ''}` : null, draftRef: draftRef(o.seqId), type: o.type } : null,
         };
-      }),
-      manualOrders: manualOrders.map(({ content, ...o }) => ({ ...o, draftRef: draftRef(o.seqId), vendorName: (content as any)?.vendor?.name ?? null })),
+      })
+        // the serial number stays; "date-asc" / "date-desc" only re-sort by bill date (upload day when there is none)
+        .sort(byDate(sort, (p) => p.billDate ?? p.createdAt)),
+      manualOrders: manualOrders.sort(byDate(sort, (o) => o.createdAt)).map(({ content, ...o }) => ({ ...o, draftRef: draftRef(o.seqId), vendorName: (content as any)?.vendor?.name ?? null })),
     };
   }
 

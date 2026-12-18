@@ -34,8 +34,10 @@ export async function makeUser(ctx: Ctx, role: 'ADMIN' | 'STAFF' | 'VIEWER', dis
     .http()
     .post('/users')
     .set('Authorization', `Bearer ${ctx.adminToken}`)
-    .send({ email, name: `${role} ${counter}`, role, password: 'Passw0rd123', districtIds: districts.map((d) => d.id) });
+    // Staff is an old role the app no longer hands out; tests still cover users who have it
+    .send({ email, name: `${role} ${counter}`, role: role === 'STAFF' ? 'VIEWER' : role, password: 'Passw0rd123', districtIds: districts.map((d) => d.id) });
   if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  if (role === 'STAFF') await ctx.prisma.user.update({ where: { id: r.body.id }, data: { role: 'STAFF' } });
   const token = await ctx.login(email, 'Passw0rd123');
   return { id: r.body.id as string, email, token };
 }

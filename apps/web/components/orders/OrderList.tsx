@@ -59,12 +59,13 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
   const [type, setType] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [sort, setSort] = useState<'' | 'date-asc' | 'date-desc'>('');
   const [page, setPage] = useState(1);
   useEffect(() => {
     const h = setTimeout(() => (setDebounced(q.trim()), setPage(1)), 300);
     return () => clearTimeout(h);
   }, [q]);
-  const params = new URLSearchParams({ ...base, ...(type ? { type } : {}), ...(debounced ? { q: debounced } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page: String(page) });
+  const params = new URLSearchParams({ ...base, ...(type ? { type } : {}), ...(debounced ? { q: debounced } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), ...(sort ? { sort } : {}), page: String(page) });
   const { data, isLoading } = useSWR<Page>(`/orders?${params}`, fetcher, { keepPreviousData: true, refreshInterval: 30_000 });
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const all = new URLSearchParams({
@@ -123,6 +124,11 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
             </button>
           )}
         </div>
+        <select className="input w-full sm:w-auto" aria-label="Order by" value={sort} onChange={(e) => (setSort(e.target.value as typeof sort), setPage(1))}>
+          <option value="">By order number</option>
+          <option value="date-asc">Order date, oldest first</option>
+          <option value="date-desc">Order date, newest first</option>
+        </select>
       </div>
       {isLoading && !data ? (
         <ListSkeleton />

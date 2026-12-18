@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Bill, Order } from '@prisma/client';
-import { ExtractedBill, toLocalIso } from '@pow/core';
+import { ExtractedBill, FileSection, FileSectionKey, toLocalIso } from '@pow/core';
 import { PDFDocument } from 'pdf-lib';
+import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { contentTotals, DocumentsService } from '../documents/documents.service';
 import { buildComparison } from '../quotations/comparison';
@@ -12,6 +13,19 @@ import { indentHtml, noQuotationHtml, requestsHtml, reviewedDataHtml, workbookHt
 interface Section {
   title: string;
   html: string;
+  key?: FileSectionKey;
+}
+
+/** Put the sections in the order chosen for this purchase and leave out the hidden ones (unset: as built). */
+export function arrangeSections<T extends { key?: FileSectionKey }>(sections: T[], chosen: FileSection[] | null | undefined): T[] {
+  if (!chosen?.length) return sections;
+  const rank = new Map(chosen.map((c, i) => [c.key, i]));
+  const hidden = new Set(chosen.filter((c) => !c.show).map((c) => c.key));
+  return sections
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => !s.key || !hidden.has(s.key))
+    .sort((a, b) => (rank.get(a.s.key!) ?? 99) - (rank.get(b.s.key!) ?? 99) || a.i - b.i)
+    .map(({ s }) => s);
 }
 
 /**
@@ -56,7 +70,7 @@ export class PurchaseFileService {
     const sections: Section[] = [];
 
     // 1. Quotation (internal estimate)
-    for (const estimate of estimates) sections.push({ title: 'Quotation', html: (await estimateHtml(this.prisma, this.docs, estimate.id)).html });
+    for (const estimate of estimates) sections.push({ key: 'estimate', title: 'Quotation', html: (await estimateHtml(this.prisma, this.docs, estimate.id)).html });
 
     // 2. Store quotations
     if (bill) {
@@ -66,24 +80,25 @@ export class PurchaseFileService {
         this.prisma.quotationRequest.findMany({ where: { billId: bill.id }, orderBy: { createdAt: 'asc' } }),
       ]);
       const q: Section[] = [];
-      if (entityQ) q.push({ title: 'Quotation from own organisation', html: (await this.docs.quotationHtml(entityQ.id)).html });
+      if (entityQ) q.push({ key: 'orgQuotation', title: 'Quotation from own organisation', html: (await this.docs.quotationHtml(entityQ.id)).html });
       for (const [i, sq] of storeQ.entries()) {
         const sec = this.billSection(sq, `Store quotation ${i + 1}`, lh, cfg, pf.bill);
-        if (sec) q.push(sec);
+        if (sec) q.push({ ...sec, key: 'storeQuotations' });
       }
       const cmp = await buildComparison(this.prisma, this.docs, bill.id);
-      if ((q.length || cmp) && requests.length) q.push({ title: 'Quotation requests sent', html: requestsHtml({ letterhead: lh, template: cfg, requests }) });
-      if (cmp) q.push({ title: 'Comparison statement', html: cmp.html });
-      if (!q.length && !estimates.length) q.push({ title: 'No store quotation', html: noQuotationHtml({ letterhead: lh, template: cfg, reason: bill.noQuotationReason, requests }) });
+      if ((q.length || cmp) && requests.length) q.push({ key: 'requests', title: 'Quotation requests sent', html: requestsHtml({ letterhead: lh, template: cfg, requests }) });
+      if (cmp) q.push({ key: 'comparison', title: 'Comparison statement', html: cmp.html });
+      if (!q.length && !estimates.length) q.push({ key: 'noQuotation', title: 'No store quotation', html: noQuotationHtml({ letterhead: lh, template: cfg, reason: bill.noQuotationReason, requests }) });
       sections.push(...q);
     } else if (!estimates.length) {
-      sections.push({ title: 'No store quotation', html: noQuotationHtml({ letterhead: lh, template: cfg, reason: o.noQuotationReason, requests: [] }) });
+      sections.push({ key: 'noQuotation', title: 'No store quotation', html: noQuotationHtml({ letterhead: lh, template: cfg, reason: o.noQuotationReason, requests: [] }) });
     }
 
     // 3. General purchase indent, just before the order
     const oc = (o.content ?? {}) as any;
     if (pf.indent?.show !== false)
       sections.push({
+        key: 'indent',
         title: 'Purchase indent',
         html: indentHtml({
           template: cfg,
@@ -97,16 +112,16 @@ export class PurchaseFileService {
       });
 
     // 4. The order itself
-    sections.push({ title: o.type === 'WO' ? 'Work Order' : 'Purchase Order', html: (await this.docs.orderHtml(o.id)).html });
+    sections.push({ key: 'order', title: o.type === 'WO' ? 'Work Order' : 'Purchase Order', html: (await this.docs.orderHtml(o.id)).html });
 
     // 4. The bill as checked
     if (bill) {
       const sec = this.billSection(bill, 'Bill', lh, cfg, pf.bill);
-      if (sec) sections.push(sec);
+      if (sec) sections.push({ ...sec, key: 'bill' });
     }
 
     // 5. Workbook entries of this order
-    const wb = await this.prisma.workbookEntry.findMany({ where: { orderId }, orderBy: [{ createdAt: 'asc' }] });
+    const wb = await this.prisma.workbookEntry.findMany({ where: { orderId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
     const rows = wb.map((r) => ({
       date: toLocalIso(r.date),
       vendorName: r.vendorName,
@@ -126,6 +141,7 @@ export class PurchaseFileService {
       isAdjustment: r.isAdjustment,
     }));
     sections.push({
+      key: 'workbook',
       title: 'Workbook entries',
       html: workbookHtml({
         letterhead: lh,
@@ -145,8 +161,10 @@ export class PurchaseFileService {
       }),
     });
 
-    const pdf = await this.docs.renderFlow(sections.map((s) => s.html), '');
-    return { pdf, fileName: `Purchase-file-${o.type}-${orderNo.replace(/[^\w-]+/g, '_')}.pdf`, sections: sections.map((s) => ({ title: s.title })) };
+    const arranged = arrangeSections(sections, oc.fileSections);
+    if (!arranged.length) throw fail.bad('Every report section is hidden.', 'Show at least one section under "Arrange reports".');
+    const pdf = await this.docs.renderFlow(arranged.map((s) => s.html), '');
+    return { pdf, fileName: `Purchase-file-${o.type}-${orderNo.replace(/[^\w-]+/g, '_')}.pdf`, sections: arranged.map((s) => ({ title: s.title })) };
   }
 
   /** Several purchase files joined into one PDF (bulk export by date range, district or vendor). */

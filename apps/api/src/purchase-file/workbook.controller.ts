@@ -101,12 +101,12 @@ export class WorkbookController {
   }
 
   @Get()
-  async list(@CurrentUser() u: AuthUser, @Query() q: WorkbookFilter & { page?: string; pageSize?: string }) {
+  async list(@CurrentUser() u: AuthUser, @Query() q: WorkbookFilter & { page?: string; pageSize?: string; sort?: string }) {
     const where = workbookWhere(u, q);
     const pageSize = Math.min(Math.max(Number(q.pageSize) || 50, 10), 200);
     const page = Math.max(Number(q.page) || 1, 1);
     const [rows, count, agg, categories] = await Promise.all([
-      this.prisma.workbookEntry.findMany({ where, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
+      this.prisma.workbookEntry.findMany({ where, orderBy: q.sort === 'date-asc' ? [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] : [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
       this.prisma.workbookEntry.count({ where }),
       this.prisma.workbookEntry.aggregate({ where, _sum: { taxable: true, gstAmount: true, total: true } }),
       this.prisma.workbookEntry.findMany({ where: districtWhere(u) as any, distinct: ['category'], select: { category: true } }),

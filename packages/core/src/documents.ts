@@ -55,6 +55,8 @@ export interface OrderContent {
   period?: string | null;
   /** This order only: print or leave out GST lines and totals on its PDF (unset = as in Settings › PDF fields) */
   print?: { gst?: boolean; totals?: boolean } | null;
+  /** This order only: the order of the purchase-file (report) sections and which are printed (unset = the usual order) */
+  fileSections?: FileSection[] | null;
   notes?: string | null;
   signatory: { label: string; name?: string | null; designation?: string | null };
   /** Bill details as printed on the bill (for the "Bill date" field) */
@@ -192,3 +194,23 @@ export interface QuotationGateInput {
 export function quotationGateOk(g: QuotationGateInput): boolean {
   return g.vendorQuotations + g.entityQuotations + (g.internalEstimates ?? 0) > 0 || !!(g.noQuotationReason && g.noQuotationReason.trim().length >= 5);
 }
+
+/** The sections of a purchase file (the reports of one purchase), in their usual order. */
+export const FILE_SECTION_KEYS = ['estimate', 'orgQuotation', 'storeQuotations', 'requests', 'comparison', 'noQuotation', 'indent', 'order', 'bill', 'workbook'] as const;
+export type FileSectionKey = (typeof FILE_SECTION_KEYS)[number];
+export interface FileSection {
+  key: FileSectionKey;
+  show: boolean;
+}
+export const FILE_SECTION_LABELS: Record<FileSectionKey, string> = {
+  estimate: 'Quotation (estimate)',
+  orgQuotation: 'Quotation from own organisation',
+  storeQuotations: 'Store quotations',
+  requests: 'Quotation requests sent',
+  comparison: 'Comparison statement',
+  noQuotation: 'No store quotation note',
+  indent: 'Purchase indent',
+  order: 'Purchase / Work Order',
+  bill: 'Bill',
+  workbook: 'Workbook entries',
+};

@@ -200,6 +200,8 @@ export class BillsController {
       tolerance: s.tolerance,
       aiAvailable: s.aiEnabled && aiAvailable(),
       canEdit: this.canEdit(u, b),
+      // the date alone may be corrected by Admins and Viewers at any stage
+      canEditDate: u.role !== 'STAFF' || b.createdById === u.id,
     };
   }
 
@@ -235,6 +237,35 @@ export class BillsController {
     });
     if (changes.length) await this.audit.log(u, 'EDIT', 'Bill', id, { changes: changes.map((c) => ({ field: c.field, value: c.extracted })) }, { changes: changes.map((c) => ({ field: c.field, value: c.corrected })) });
     return { ...updated, totals: t };
+  }
+
+  /**
+   * Correct only the date of a bill or store quotation, at any stage (an order made or approved included).
+   * Admins and Viewers may do this. A bill's order and its workbook rows take the new date too.
+   */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF', 'VIEWER')
+  @Put(':id/date')
+  async setDate(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { billDate?: string | null }) {
+    const b = await this.load(u, id);
+    if (u.role === 'STAFF' && b.createdById !== u.id) throw fail.forbidden('You can change dates only on bills you uploaded.');
+    const v = body?.billDate;
+    if (v != null && v !== '' && (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(+new Date(v)))) throw fail.bad('The date is not a valid date.');
+    const iso = v ? v : null;
+    const billDate = iso ? new Date(iso) : null;
+    const before = b.billDate ? b.billDate.toISOString().slice(0, 10) : null;
+    const order = b.kind === 'BILL' && b.orderId ? await this.prisma.order.findUnique({ where: { id: b.orderId } }) : null;
+    if (order?.status === 'CANCELLED') throw fail.bad('The order for this bill is cancelled.');
+    await this.prisma.$transaction(async (tx) => {
+      const d = (b.data ?? null) as any;
+      await tx.bill.update({ where: { id }, data: { billDate, ...(d?.header ? { data: { ...d, header: { ...d.header, billDate: iso } } } : {}) } });
+      if (order) {
+        const c = (order.content ?? {}) as any;
+        const saved = await tx.order.update({ where: { id: order.id }, data: { billDate, content: { ...c, bill: c.bill ? { ...c.bill, date: iso } : c.bill } } });
+        if (saved.status === 'APPROVED') await tx.workbookEntry.updateMany({ where: { orderId: order.id }, data: { date: saved.billDate ?? saved.docDate } });
+      }
+      await this.audit.log(u, 'EDIT_DATES', 'Bill', id, { billDate: before }, { billDate: iso }, tx);
+    });
+    return { ok: true, billDate: iso };
   }
 
   /** "Looks good": mark reviewed, record corrections for the learning loop. */

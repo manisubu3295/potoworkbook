@@ -65,6 +65,9 @@ afterAll(async () => {
   await ctx.app.close();
 });
 
+/** The day in India of a stored time. */
+const displayDay = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+
 describe('workspace: year, site, first-time setup', () => {
   it('offers the configured financial years', async () => {
     const r = await ctx.http().get('/workspace/years').set(auth(staff.token));
@@ -268,7 +271,41 @@ describe('PO lifecycle', () => {
     expect(n).toBeTruthy();
     // approved: no more edits by staff
     const o = await ctx.http().get(`/orders/${orderId}`).set(auth(staff.token));
-    expect((await ctx.http().put(`/orders/${orderId}`).set(auth(staff.token)).send({ content: o.body.content })).status).toBe(400);
+    expect((await ctx.http().put(`/orders/${orderId}`).set(auth(staff.token)).send({ content: o.body.content })).status).toBe(403);
+  });
+
+  it('an Admin edits the approved order directly: number kept, workbook rebuilt; a Viewer changes only dates', async () => {
+    const o = await ctx.http().get(`/orders/${orderId}`).set(auth(ctx.adminToken));
+    expect(o.body.canEdit).toBe(true);
+    const number = o.body.number;
+    const lines = [...o.body.content.lines].reverse();
+    const r = await ctx.http().put(`/orders/${orderId}`).set(auth(ctx.adminToken)).send({ content: { ...o.body.content, lines } });
+    expect(r.status).toBe(200);
+    const after = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    expect(after.number).toBe(number);
+    expect(after.status).toBe('APPROVED');
+    const rows = await ctx.prisma.workbookEntry.findMany({ where: { orderId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+    expect(rows.every((x) => !x.isAdjustment)).toBe(true);
+    expect(rows[0].item).toBe(lines[0].description);
+    // put the lines back for the tests that follow
+    await ctx.http().put(`/orders/${orderId}`).set(auth(ctx.adminToken)).send({ content: o.body.content });
+
+    const viewer = await makeUser(ctx, 'VIEWER', ['TM']);
+    expect((await ctx.http().put(`/orders/${orderId}`).set(auth(viewer.token)).send({ content: o.body.content })).status).toBe(403);
+    expect((await ctx.http().put(`/orders/${orderId}/dates`).set(auth(viewer.token)).send({ orderDate: '2026-12-01' })).status).toBe(403);
+    const d = await ctx.http().put(`/orders/${orderId}/dates`).set(auth(viewer.token)).send({ indentDate: '2026-12-02', referenceDate: '2026-12-03', billDate: '2026-12-05' });
+    expect(d.status).toBe(200);
+    expect(d.body).toMatchObject({ indentDate: '2026-12-02', referenceDate: '2026-12-03', billDate: '2026-12-05' });
+    const wb = await ctx.prisma.workbookEntry.findMany({ where: { orderId } });
+    expect(wb.every((x) => x.date.toISOString().slice(0, 10) === '2026-12-05')).toBe(true);
+    const po = await ctx.http().put(`/orders/${orderId}/dates`).set(auth(ctx.adminToken)).send({ orderDate: '2026-12-04' });
+    expect(po.status).toBe(200);
+    expect(displayDay(po.body.docDate)).toBe('2026-12-04');
+    expect((await ctx.http().put(`/orders/${orderId}/dates`).set(auth(viewer.token)).send({ indentDate: 'tomorrow' })).status).toBe(400);
+    // back to the dates it had, for the tests that follow
+    await ctx.prisma.order.update({ where: { id: orderId }, data: { docDate: o.body.docDate, billDate: o.body.billDate, content: o.body.content } });
+    if (o.body.billId) await ctx.prisma.bill.update({ where: { id: o.body.billId }, data: { billDate: o.body.billDate } });
+    await ctx.prisma.workbookEntry.updateMany({ where: { orderId }, data: { date: o.body.billDate ?? o.body.docDate } });
   });
 
   it('amend keeps the number, adds R1 and re-syncs the workbook with adjusting entries', async () => {

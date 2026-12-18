@@ -1,4 +1,4 @@
-import { DocCharge, EntityQuotationContent, LineKind, OrderContent, Override } from '@pow/core';
+import { DocCharge, EntityQuotationContent, FILE_SECTION_KEYS, FileSection, LineKind, OrderContent, Override } from '@pow/core';
 import { fail } from '../common/errors';
 
 const KINDS: LineKind[] = ['ITEM', 'MACHINE_HIRE', 'OPERATOR_BATTA', 'TRANSPORT', 'LABOUR', 'LUMP_SUM', 'CHARGE'];
@@ -96,6 +96,8 @@ export function sanitizeOrderContent(c: any, prev?: OrderContent): OrderContent 
     terms: terms(c.terms),
     period: str(c.period, 300),
     print: printChoices(c.print),
+    // the report arrangement is set from the purchase-file panel, never by the editor's auto-save
+    fileSections: prev?.fileSections ?? null,
     notes: str(c.notes, 3000),
     signatory: signatory(c.signatory, 'Authorised Signatory'),
     // the bill block always comes from the system, never from the client
@@ -153,4 +155,19 @@ export function printChoices(v: any): { gst?: boolean; totals?: boolean } | null
   const out: { gst?: boolean; totals?: boolean } = {};
   for (const k of ['gst', 'totals'] as const) if (typeof v[k] === 'boolean') out[k] = v[k];
   return Object.keys(out).length ? out : null;
+}
+
+/** Order and visibility of the purchase-file sections: only known keys, each once; missing ones are added (shown) at the end. */
+export function fileSections(v: unknown): FileSection[] | null {
+  if (!Array.isArray(v)) return null;
+  const seen = new Set<string>();
+  const out: FileSection[] = [];
+  for (const x of v) {
+    const key = (x as any)?.key;
+    if (!(FILE_SECTION_KEYS as readonly string[]).includes(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, show: (x as any)?.show !== false });
+  }
+  for (const key of FILE_SECTION_KEYS) if (!seen.has(key)) out.push({ key, show: true });
+  return out;
 }

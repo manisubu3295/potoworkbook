@@ -39,11 +39,12 @@ export type Action =
   | 'cancel'
   | 'export'
   | 'audit'
-  | 'masters';
+  | 'masters'
+  | 'editDates';
 
 const MATRIX: Record<Action, Role[]> = {
-  manageUsers: ['SUPER_ADMIN'],
-  manageDistricts: ['SUPER_ADMIN'],
+  manageUsers: ['SUPER_ADMIN', 'ADMIN'],
+  manageDistricts: ['SUPER_ADMIN', 'ADMIN'],
   manageTemplates: ['SUPER_ADMIN', 'ADMIN'],
   upload: ['SUPER_ADMIN', 'ADMIN', 'STAFF'],
   createDraft: ['SUPER_ADMIN', 'ADMIN', 'STAFF'],
@@ -53,6 +54,8 @@ const MATRIX: Record<Action, Role[]> = {
   export: ['SUPER_ADMIN', 'ADMIN', 'STAFF', 'VIEWER'],
   audit: ['SUPER_ADMIN', 'ADMIN', 'STAFF', 'VIEWER'],
   masters: ['SUPER_ADMIN', 'ADMIN'],
+  // dates (indent, bill, quotation) may be corrected at any stage, after approval too
+  editDates: ['SUPER_ADMIN', 'ADMIN', 'STAFF', 'VIEWER'],
 };
 
 const SessionContext = createContext<SessionValue | null>(null);

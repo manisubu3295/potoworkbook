@@ -66,7 +66,7 @@ export class MastersController {
     return this.prisma.entity.findMany({ orderBy: { name: 'asc' } });
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Post('entities')
   async createEntity(@CurrentUser() u: AuthUser, @Body() body: any) {
     const data = pick<Prisma.EntityCreateInput>(body, ENTITY_FIELDS as any) as Prisma.EntityCreateInput;
@@ -77,7 +77,7 @@ export class MastersController {
     return e;
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Patch('entities/:id')
   async updateEntity(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: any) {
     const old = await this.prisma.entity.findUnique({ where: { id } });
@@ -104,7 +104,7 @@ export class MastersController {
     return this.prisma.state.findMany({ orderBy: { name: 'asc' } });
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Post('states')
   async createState(@CurrentUser() u: AuthUser, @Body() body: { code: string; name: string }) {
     if (!/^\d{2}$/.test(body.code ?? '') || !body.name) throw fail.bad('State needs a 2-digit GST code and a name.', 'Example: 33 Tamil Nadu.');
@@ -122,7 +122,7 @@ export class MastersController {
     return this.prisma.district.findMany({ where, orderBy: { name: 'asc' }, include: { state: true } });
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Post('districts')
   async createDistrict(@CurrentUser() u: AuthUser, @Body() body: any) {
     const data: any = pick(body, [...DISTRICT_FIELDS, 'entityId'] as any);
@@ -134,7 +134,7 @@ export class MastersController {
     return d;
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Patch('districts/:id')
   async updateDistrict(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: any) {
     const old = await this.prisma.district.findUnique({ where: { id } });
@@ -165,7 +165,7 @@ export class MastersController {
   }
 
   /** CSV import: upsert by (entity short code, district code). Body: { csv: string }. */
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Post('districts/import')
   async importDistricts(@CurrentUser() u: AuthUser, @Body('csv') csv: string) {
     const rows = parseCsv(csv ?? '');
@@ -229,7 +229,7 @@ export class MastersController {
     return Object.fromEntries(await Promise.all(types.map(async (t) => [t, await this.numbering.preview(id, t)] as const)));
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Put('districts/:id/numbering/:docType')
   async setNext(@CurrentUser() u: AuthUser, @Param('id') id: string, @Param('docType') docType: DocType, @Body('nextValue') nextValue: number) {
     if (!['PO', 'WO', 'EST'].includes(docType)) throw fail.bad('Document type must be PO, WO or EST.');

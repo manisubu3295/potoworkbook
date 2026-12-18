@@ -89,7 +89,8 @@ function SiteWorkspace() {
   });
   const [from, setFrom] = useState(month.from);
   const [to, setTo] = useState(month.to);
-  const q = new URLSearchParams({ ...(fy ? { fy } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString();
+  const [sort, setSort] = useState<'' | 'date-asc' | 'date-desc'>('');
+  const q = new URLSearchParams({ ...(fy ? { fy } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), ...(sort ? { sort } : {}) }).toString();
   const { data, error, isLoading, mutate } = useSWR<Workspace>(`/workspace/sites/${id}${q ? `?${q}` : ''}`, fetcher, {
     keepPreviousData: true,
     refreshInterval: (d) => (d?.pendingFiles.length || d?.purchases.some((p) => p.status === 'EXTRACTING') ? 4000 : 0),
@@ -257,7 +258,11 @@ function SiteWorkspace() {
               Clear dates
             </button>
           )}
-          <span className="col-span-2 text-xs text-ink-muted sm:ml-auto">In order of PO number; bills without an order come after.</span>
+          <select className="input col-span-2 w-full sm:ml-auto sm:w-auto" aria-label="Order by" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+            <option value="">By PO number (bills without an order after)</option>
+            <option value="date-asc">Bill date, oldest first</option>
+            <option value="date-desc">Bill date, newest first</option>
+          </select>
         </div>
         {!list.length && !data.manualOrders.length ? (
           from || to ? (

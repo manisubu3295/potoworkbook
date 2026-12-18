@@ -14,15 +14,22 @@ import { fail } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { assertDistrict, districtWhere } from '../common/scope';
 import { contentTotals, dec, DocumentsService } from '../documents/documents.service';
-import { printChoices, sanitizeOrderContent } from '../documents/sanitize';
+import { fileSections, printChoices, sanitizeOrderContent } from '../documents/sanitize';
 import { NotificationsService } from '../notifications/notifications';
 import { NumberingService } from '../numbering/numbering.service';
 import { SettingsService } from '../masters/settings.service';
 import { sha256, StorageService } from '../storage/storage.service';
 import { DEFAULT_TEMPLATE_CONFIG } from '../templates/default-template';
-import { reverseWorkbook, workbookRows } from './workbook-sync';
+import { replaceWorkbook, reverseWorkbook, workbookRows } from './workbook-sync';
 
 const PAGE = 30;
+
+/** List order: by number (the usual), or by order date, oldest or newest first. */
+function orderSort(sort?: string): Prisma.OrderOrderByWithRelationInput[] {
+  if (sort === 'date-asc') return [{ docDate: 'asc' }, { seqId: 'asc' }];
+  if (sort === 'date-desc') return [{ docDate: 'desc' }, { seqId: 'desc' }];
+  return [{ type: 'asc' }, { numberSeq: { sort: 'asc', nulls: 'last' } }, { seqId: 'asc' }];
+}
 const EDITABLE: OrderStatus[] = ['DRAFT', 'PENDING_APPROVAL'];
 
 /** Addresses from the site's first-time setup, copied onto each new order (edited per order afterwards). */
@@ -82,10 +89,18 @@ export class OrdersController {
     ];
   }
 
+  /** Admins edit every order that is not cancelled, approved ones included (the number stays; the workbook follows). */
   private canEdit(u: AuthUser, o: { status: OrderStatus; createdById: string }) {
-    if (!EDITABLE.includes(o.status)) return false;
     if (u.role === 'VIEWER') return false;
+    if (o.status === 'APPROVED') return isAdmin(u);
+    if (!EDITABLE.includes(o.status)) return false;
     return isAdmin(u) || o.createdById === u.id;
+  }
+
+  /** Dates (indent, bill, quotation reference) may be corrected by Admins and Viewers at any stage, even after approval. */
+  private canEditDates(u: AuthUser, o: { status: OrderStatus; createdById: string }) {
+    if (o.status === 'CANCELLED') return false;
+    return isAdmin(u) || u.role === 'VIEWER' || this.canEdit(u, o);
   }
 
   /** Purchase quotation state for a bill: the gate before a PO/WO. */
@@ -109,6 +124,7 @@ export class OrdersController {
     @Query('page') pageQ?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('sort') sort?: string,
   ) {
     const page = Math.max(1, Number(pageQ) || 1);
     const where: Prisma.OrderWhereInput = { ...(districtWhere(u) as any) };
@@ -142,7 +158,7 @@ export class OrdersController {
     const [total, rows] = await Promise.all([
       this.prisma.order.count({ where }),
       // numbered orders in number order (01, 02, 03 …), then drafts in the order they were made
-      this.prisma.order.findMany({ where, orderBy: [{ type: 'asc' }, { numberSeq: { sort: 'asc', nulls: 'last' } }, { seqId: 'asc' }], skip: (page - 1) * PAGE, take: PAGE }),
+      this.prisma.order.findMany({ where, orderBy: orderSort(sort), skip: (page - 1) * PAGE, take: PAGE }),
     ]);
     const sites = new Map((await this.prisma.site.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.siteId))] } }, select: { id: true, name: true } })).map((s) => [s.id, s.name]));
     return {
@@ -215,8 +231,12 @@ export class OrdersController {
       approvedByName: approvedBy?.name,
       totals: contentTotals(o.content as any),
       canEdit: this.canEdit(u, o),
+      canEditDates: this.canEditDates(u, o),
+      canEditOrderDate: isAdmin(u) && o.status !== 'CANCELLED',
+      canArrangeFile: isAdmin(u) && o.status !== 'CANCELLED',
       canApprove: isAdmin(u) && o.status === 'PENDING_APPROVAL',
-      canAmend: isAdmin(u) && o.status === 'APPROVED',
+      // approved orders are edited directly now; the old "amend with a reason" stays only for old clients
+      canAmend: false,
       canCancel: isAdmin(u) && o.status !== 'CANCELLED',
       billDateLocked: !!o.billId,
     };
@@ -366,7 +386,7 @@ export class OrdersController {
   ) {
     const o = await this.load(u, id);
     if (!this.canEdit(u, o)) {
-      if (o.status === 'APPROVED') throw fail.bad('This order is approved.', 'An Admin can amend it with a reason; that creates a revision.');
+      if (o.status === 'APPROVED') throw fail.forbidden('This order is approved.', 'An Admin can change it.');
       throw fail.forbidden('You can edit only your own draft orders.');
     }
     const prev = o.content as unknown as OrderContent;
@@ -383,24 +403,118 @@ export class OrdersController {
     const t = contentTotals(content);
     // a staff edit of an order waiting for approval sends it back to draft
     const status: OrderStatus = o.status === 'PENDING_APPROVAL' && !isAdmin(u) ? 'DRAFT' : o.status;
-    const updated = await this.prisma.order.update({
-      where: { id },
-      data: {
-        content: content as any,
-        templateVersionId,
-        billDate,
-        taxable: dec(t.taxable),
-        totalTax: dec(t.totalTax),
-        grandTotal: dec(t.grandTotal),
-        status,
-        vendorId: body.vendorId !== undefined ? body.vendorId : o.vendorId,
-        noQuotationReason: body.noQuotationReason !== undefined ? body.noQuotationReason?.trim().slice(0, 500) || null : o.noQuotationReason,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.order.update({
+        where: { id },
+        data: {
+          content: content as any,
+          templateVersionId,
+          billDate,
+          taxable: dec(t.taxable),
+          totalTax: dec(t.totalTax),
+          grandTotal: dec(t.grandTotal),
+          status,
+          vendorId: body.vendorId !== undefined ? body.vendorId : o.vendorId,
+          noQuotationReason: body.noQuotationReason !== undefined ? body.noQuotationReason?.trim().slice(0, 500) || null : o.noQuotationReason,
+        },
+      });
+      // an approved order: the workbook is rebuilt from the order as it now stands
+      if (o.status === 'APPROVED') await this.syncWorkbook(tx, saved);
+      return saved;
     });
-    if (Number(o.grandTotal) !== t.grandTotal || o.status !== status || o.templateVersionId !== templateVersionId)
+    const changed = (Object.keys(content) as (keyof OrderContent)[]).filter((k) => JSON.stringify(content[k] ?? null) !== JSON.stringify((prev as any)?.[k] ?? null));
+    if (o.status === 'APPROVED' && changed.length)
+      await this.audit.log(u, 'EDIT_APPROVED', 'Order', id, { grandTotal: Number(o.grandTotal), content: Object.fromEntries(changed.map((k) => [k, (prev as any)?.[k] ?? null])) }, { grandTotal: t.grandTotal, content: Object.fromEntries(changed.map((k) => [k, content[k] ?? null])) });
+    else if (Number(o.grandTotal) !== t.grandTotal || o.status !== status || o.templateVersionId !== templateVersionId)
       await this.audit.log(u, 'EDIT', 'Order', id, { grandTotal: Number(o.grandTotal), status: o.status }, { grandTotal: t.grandTotal, status });
     // terms come back: the P&F term may have been set from the charges, and the editor must show it
     return { ok: true, status: updated.status, totals: t, updatedAt: updated.updatedAt, terms: content.terms };
+  }
+
+  private async syncWorkbook(tx: Prisma.TransactionClient, o: { id: string; billId: string | null; entityId: string; districtId: string; siteId: string; vendorId: string | null; number: string | null; revision: number; billDate: Date | null; docDate: Date; content: Prisma.JsonValue }) {
+    const bill = o.billId ? await tx.bill.findUnique({ where: { id: o.billId }, select: { billNo: true } }) : null;
+    return replaceWorkbook(tx, o, o.content as unknown as OrderContent, o.billDate ?? o.docDate, bill?.billNo);
+  }
+
+  /**
+   * Correct the dates of an order at any stage, approved included: indent date, bill date, quotation (reference)
+   * date, and for Admins the PO/WO date. Viewers may use this and nothing else. The workbook follows.
+   */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF', 'VIEWER')
+  @Put(':id/dates')
+  async setDates(
+    @CurrentUser() u: AuthUser,
+    @Param('id') id: string,
+    @Body() body: { orderDate?: string; billDate?: string | null; indentDate?: string | null; referenceDate?: string | null },
+  ) {
+    const o = await this.load(u, id);
+    if (!this.canEditDates(u, o)) throw fail.forbidden(o.status === 'CANCELLED' ? 'This order is cancelled.' : 'You cannot change the dates of this order.');
+    const day = (v: unknown, label: string): string | null => {
+      if (v === null || v === '') return null;
+      if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(+new Date(v))) throw fail.bad(`The ${label} is not a valid date.`);
+      return v;
+    };
+    const c = { ...((o.content ?? {}) as any) };
+    const before: Record<string, string | null> = {};
+    const after: Record<string, string | null> = {};
+    const data: Prisma.OrderUpdateInput = {};
+    if (body.orderDate !== undefined) {
+      if (!isAdmin(u)) throw fail.forbidden('Only an Admin can change the order date.');
+      const d = day(body.orderDate, 'order date');
+      if (!d) throw fail.bad('The order date cannot be empty.');
+      before.orderDate = toLocalIso(o.docDate);
+      after.orderDate = d;
+      // midday in India, so the day never shifts with the time zone
+      data.docDate = new Date(`${d}T12:00:00+05:30`);
+    }
+    let billDate = o.billDate;
+    if (body.billDate !== undefined) {
+      const d = day(body.billDate, 'bill date');
+      before.billDate = o.billDate ? toLocalIso(o.billDate) : null;
+      after.billDate = d;
+      billDate = d ? new Date(d) : null;
+      data.billDate = billDate;
+      c.bill = c.bill ? { ...c.bill, date: d } : o.billId ? null : { date: d };
+    }
+    for (const k of ['indentDate', 'referenceDate'] as const) {
+      if (body[k] === undefined) continue;
+      before[k] = c[k] ?? null;
+      after[k] = day(body[k], k === 'indentDate' ? 'indent date' : 'quotation date');
+      c[k] = after[k];
+    }
+    if (!Object.keys(after).length) return { ok: true };
+    data.content = c;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.order.update({ where: { id }, data });
+      if (body.billDate !== undefined && o.billId) {
+        const b = await tx.bill.findUnique({ where: { id: o.billId }, select: { data: true } });
+        const bd = (b?.data ?? null) as any;
+        await tx.bill.update({ where: { id: o.billId }, data: { billDate, ...(bd?.header ? { data: { ...bd, header: { ...bd.header, billDate: after.billDate } } } : {}) } });
+      }
+      if (saved.status === 'APPROVED') await tx.workbookEntry.updateMany({ where: { orderId: id }, data: { date: saved.billDate ?? saved.docDate } });
+      await this.audit.log(u, 'EDIT_DATES', 'Order', id, before, after, tx);
+      return saved;
+    });
+    return {
+      ok: true,
+      docDate: updated.docDate,
+      billDate: updated.billDate ? toLocalIso(updated.billDate) : null,
+      indentDate: (updated.content as any)?.indentDate ?? null,
+      referenceDate: (updated.content as any)?.referenceDate ?? null,
+    };
+  }
+
+  /** The order and visibility of the sections in this purchase's report (purchase file). Admins, at any stage. */
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Put(':id/file-sections')
+  async setFileSections(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { sections?: unknown }) {
+    const o = await this.load(u, id);
+    if (o.status === 'CANCELLED') throw fail.bad('This order is cancelled.');
+    const before = (o.content as any)?.fileSections ?? null;
+    const sections = fileSections(body?.sections);
+    await this.prisma.order.update({ where: { id }, data: { content: { ...((o.content as any) ?? {}), fileSections: sections } as any } });
+    await this.audit.log(u, 'UPDATE', 'Order', id, { fileSections: before }, { fileSections: sections });
+    return { sections };
   }
 
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')

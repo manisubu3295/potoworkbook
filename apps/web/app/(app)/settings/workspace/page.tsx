@@ -22,7 +22,7 @@ export default function WorkspaceSettingsPage() {
       setSpan(years.settings.span);
     }
   }, [years]);
-  if (!can('manageDistricts')) return <EmptyState title="Super Admin only" body="Ask a Super Admin to change the years offered." />;
+  if (!can('manageDistricts')) return <EmptyState title="Admins only" body="Ask an Admin to change the years offered." />;
   if (!years) return <Skeleton className="h-48" />;
   const preview = first && span ? `${first}–${first + 1} … ${first + span - 1}–${first + span}` : '';
   return (

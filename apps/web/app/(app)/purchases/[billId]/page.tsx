@@ -9,6 +9,7 @@ import { displayDate } from '@pow/core';
 import { api, fetcher } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { useToast } from '@/components/toast';
+import { ArrangeReports } from '@/components/ReportSections';
 import { PurchaseSteps } from '@/components/PurchaseSteps';
 import { EstimateList, EstimateRow } from '@/components/EstimateList';
 import { Button, EmptyState, Field, Modal, Money, NumberInput, SearchSelect, Skeleton, StatusBadge, Stepper } from '@/components/ui';
@@ -158,8 +159,9 @@ export default function PurchasePage() {
         <section className="card mt-4 flex flex-wrap items-center gap-3 p-4" aria-label="Reports">
           <span className="min-w-0 flex-1">
             <span className="h-section block">Reports</span>
-            <span className="text-sm text-ink-muted">Quotation, bill, {orderWord} and workbook in one file.</span>
+            <span className="text-sm text-ink-muted">Quotation, bill, {orderWord} and workbook in one file, made fresh from the latest details each time.</span>
           </span>
+          <ArrangeReports orderId={data.order.id} canArrange={can('approve') && data.order.status !== 'CANCELLED'} />
           <a href={`/api/purchases/${billId}/purchase-file.pdf`} target="_blank" rel="noreferrer" className="btn-primary min-h-[44px]">
             <FileDown className="h-4 w-4" /> PDF
           </a>

@@ -102,3 +102,26 @@ export async function reverseWorkbook(tx: Tx, orderId: string, reason: string) {
   });
   return toReverse.length;
 }
+
+/**
+ * An approved order was edited (items, amounts or dates): its workbook rows are rebuilt from the order as it now
+ * stands, so the register and the purchase file always match the order. Category and remarks typed on a row are
+ * kept when the row at the same position is still the same item. The audit log keeps the history.
+ */
+export async function replaceWorkbook(
+  tx: Tx,
+  order: Parameters<typeof workbookRows>[0],
+  c: OrderContent,
+  date: Date,
+  billNo?: string | null,
+) {
+  const old = await tx.workbookEntry.findMany({ where: { orderId: order.id, isAdjustment: false, revision: order.revision }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  const rows = workbookRows(order, c, date, billNo).map((r, i) => {
+    const was = old[i];
+    if (!was || was.item !== r.item) return r;
+    return { ...r, category: was.category ?? r.category, remarks: was.remarks ?? null };
+  });
+  await tx.workbookEntry.deleteMany({ where: { orderId: order.id } });
+  if (rows.length) await tx.workbookEntry.createMany({ data: rows });
+  return rows.length;
+}

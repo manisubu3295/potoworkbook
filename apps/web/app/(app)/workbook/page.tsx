@@ -75,6 +75,7 @@ function Workbook() {
   const [f, setF] = useState<Filters>(() => ({ ...EMPTY, siteId: params.get('siteId') ?? '', orderId: params.get('orderId') ?? '', fy: params.get('fy') ?? '' }));
   const [typed, setTyped] = useState({ vendor: '', item: '' });
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<'date-desc' | 'date-asc'>('date-desc');
   const [tab, setTab] = useState<'rows' | 'site' | 'vendor' | 'item' | 'category'>('rows');
   const [edit, setEdit] = useState<Row | null>(null);
   const [bulk, setBulk] = useState(false);
@@ -91,7 +92,7 @@ function Workbook() {
   useEffect(() => setPage(1), [f]);
 
   const query = qs({ ...f });
-  const { data, error, mutate, isLoading } = useSWR<ListResponse>(`/workbook?${qs({ ...f, page, pageSize: 50 })}`, fetcher, { keepPreviousData: true });
+  const { data, error, mutate, isLoading } = useSWR<ListResponse>(`/workbook?${qs({ ...f, page, pageSize: 50, ...(sort === 'date-asc' ? { sort } : {}) })}`, fetcher, { keepPreviousData: true });
   const { data: groups } = useSWR<{ totals: GroupTotal[] }>(tab !== 'rows' ? `/workbook/totals?${qs({ ...f, by: tab })}` : null, fetcher);
   const { data: sites } = useSWR<{ id: string; name: string }[]>('/sites', fetcher);
   const siteOptions = useMemo(() => [{ value: '', label: 'All sites' }, ...(sites ?? []).map((s) => ({ value: s.id, label: s.name }))], [sites]);
@@ -148,6 +149,12 @@ function Workbook() {
         </Field>
         <Field label="Item">
           <input className="input" placeholder="e.g. cement" value={typed.item} onChange={(e) => setTyped({ ...typed, item: e.target.value })} />
+        </Field>
+        <Field label="Order by">
+          <select className="input" value={sort} onChange={(e) => (setSort(e.target.value as typeof sort), setPage(1))}>
+            <option value="date-desc">Date, newest first</option>
+            <option value="date-asc">Date, oldest first</option>
+          </select>
         </Field>
         <details className="group sm:col-span-2 lg:col-span-4" open={!!(f.vendor || f.category || f.from || f.to)}>
           <summary className="inline-flex min-h-[40px] cursor-pointer list-none items-center gap-1 text-sm font-medium text-navy-700">
