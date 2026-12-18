@@ -58,6 +58,7 @@ interface OrderResponse {
   canAmend: boolean;
   canCancel: boolean;
   billDateLocked: boolean;
+  lineDates?: Record<string, string>;
 }
 
 interface Doc {
@@ -438,6 +439,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
           <DocEditor
             value={c as any}
             editable={editable}
+            lineDates={order.lineDates}
             workOrder={isWO}
             userName={me?.name}
             onChange={(fn) => change((d) => ({ ...d, content: fn(d.content as any) as any }))}

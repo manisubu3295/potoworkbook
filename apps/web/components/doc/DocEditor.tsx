@@ -2,7 +2,7 @@
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Lock, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { computeTotals, ComputedTotals, DocCharge, DocLine, LineKind, Override } from '@pow/core';
+import { computeTotals, ComputedTotals, displayDate, DocCharge, DocLine, LineKind, Override } from '@pow/core';
 import { Button, Field, Modal, NumberInput } from '@/components/ui';
 import { inr } from '@/components/review/model';
 
@@ -48,6 +48,7 @@ export function DocEditor<T extends EditableContent>({
   workOrder,
   userName,
   onRemoved,
+  lineDates,
 }: {
   value: T;
   onChange: (fn: (c: T) => T) => void;
@@ -55,8 +56,22 @@ export function DocEditor<T extends EditableContent>({
   workOrder?: boolean;
   userName?: string;
   onRemoved?: (label: string, undo: () => void) => void;
+  /** bill date of each line, by the bill number it came from ('' = lines with no bill number) */
+  lineDates?: Record<string, string>;
 }) {
   const t = totalsOf(value);
+  const dateOf = (l: EditLine) => (lineDates ? lineDates[l.billRef ?? ''] ?? lineDates[''] ?? null : null);
+  const distinctDates = new Set(value.lines.map(dateOf).filter(Boolean)).size;
+  /** Sort the lines by their bill date; lines with no date go last; same-date lines keep their order. */
+  const sortByDate = (dir: 'asc' | 'desc') => {
+    const before = value;
+    onChange((c) => {
+      const keyed = c.lines.map((l, i) => ({ l, i, d: dateOf(l) }));
+      keyed.sort((a, b) => (a.d && b.d ? (a.d < b.d ? -1 : a.d > b.d ? 1 : 0) * (dir === 'asc' ? 1 : -1) : a.d ? -1 : b.d ? 1 : 0) || a.i - b.i);
+      return { ...c, lines: keyed.map((k) => k.l) };
+    });
+    onRemoved?.(dir === 'asc' ? 'Items sorted by date, oldest first' : 'Items sorted by date, newest first', () => onChange(() => before));
+  };
   const [open, setOpen] = useState<string | null>(null);
   // "Reorder": arrows on every line, so the print order (indent, PO, estimate, workbook) can be set quickly
   const [reorder, setReorder] = useState(false);
@@ -100,6 +115,20 @@ export function DocEditor<T extends EditableContent>({
           </h2>
           {editable && (
             <div className="flex flex-wrap gap-2">
+              {value.lines.length > 1 && lineDates && (
+                <select
+                  className="input min-h-[40px] w-auto py-1 text-sm"
+                  aria-label="Sort items by date"
+                  value=""
+                  disabled={distinctDates < 2}
+                  title={distinctDates < 2 ? 'All items are from one bill date' : undefined}
+                  onChange={(e) => e.target.value && sortByDate(e.target.value as 'asc' | 'desc')}
+                >
+                  <option value="">{distinctDates < 2 ? 'Sort by date (one date only)' : 'Sort by date…'}</option>
+                  <option value="asc">Date, oldest first</option>
+                  <option value="desc">Date, newest first</option>
+                </select>
+              )}
               {value.lines.length > 1 && (
                 <Button variant={reorder ? 'primary' : 'ghost'} className="min-h-[40px] text-sm" aria-pressed={reorder} onClick={() => (setReorder((r) => !r), setOpen(null))}>
                   <ArrowUpDown className="h-4 w-4" /> {reorder ? 'Done' : 'Reorder'}
@@ -145,6 +174,7 @@ export function DocEditor<T extends EditableContent>({
                       {l.gstRate != null ? ` · GST ${l.gstRate}%` : ''}
                       {l.kind && l.kind !== 'ITEM' ? ` · ${KIND_LABEL[l.kind]}` : ''}
                       {l.period ? ` · ${l.period}` : ''}
+                      {distinctDates > 1 && dateOf(l) ? ` · ${l.billRef ? `Bill ${l.billRef}, ` : ''}${displayDate(dateOf(l))}` : ''}
                     </span>
                   </span>
                   <span className="flex shrink-0 items-center gap-1 text-sm font-semibold tabular-nums">

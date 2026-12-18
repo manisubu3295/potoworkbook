@@ -23,6 +23,8 @@ import { DEFAULT_TEMPLATE_CONFIG } from '../templates/default-template';
 import { replaceWorkbook, reverseWorkbook, workbookRows } from './workbook-sync';
 
 const PAGE = 30;
+/** A calendar date stored as @db.Date (midnight UTC) as yyyy-mm-dd. */
+const toLocalIsoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 /** List order: by number (the usual), or by order date, oldest or newest first. */
 function orderSort(sort?: string): Prisma.OrderOrderByWithRelationInput[] {
@@ -101,6 +103,24 @@ export class OrdersController {
   private canEditDates(u: AuthUser, o: { status: OrderStatus; createdById: string }) {
     if (o.status === 'CANCELLED') return false;
     return isAdmin(u) || u.role === 'VIEWER' || this.canEdit(u, o);
+  }
+
+  /**
+   * The bill date of each line, keyed by the bill number the line came from (billRef). Bills of one store
+   * combined into one purchase each keep their own date; '' is the date for lines with no bill number.
+   */
+  private async lineDates(o: { billId: string | null; billDate: Date | null }): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    if (o.billDate) out[''] = toLocalIsoDay(o.billDate);
+    if (!o.billId) return out;
+    const b = await this.prisma.bill.findUnique({ where: { id: o.billId }, select: { billNo: true, billDate: true, data: true } });
+    if (b?.billDate && !out['']) out[''] = toLocalIsoDay(b.billDate);
+    if (b?.billNo && out['']) out[b.billNo] = out[''];
+    const parts = ((b?.data as any)?.parts ?? []) as { billNo?: string | null; billDate?: string | null }[];
+    parts.forEach((p, i) => {
+      if (p?.billDate && /^\d{4}-\d{2}-\d{2}$/.test(p.billDate)) out[p.billNo ?? `bill ${i + 1}`] = p.billDate;
+    });
+    return out;
   }
 
   /** Purchase quotation state for a bill: the gate before a PO/WO. */
@@ -239,6 +259,7 @@ export class OrdersController {
       canAmend: false,
       canCancel: isAdmin(u) && o.status !== 'CANCELLED',
       billDateLocked: !!o.billId,
+      lineDates: await this.lineDates(o),
     };
   }
 

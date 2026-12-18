@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Purchase Register</string>
+    <string name="offline_title">Can\'t reach Purchase Register</string>
+    <string name="offline_body">Check your internet connection, then try again.</string>
+    <string name="retry">Try again</string>
+    <string name="downloading">Downloading %1$s…</string>
+    <string name="download_failed">Download failed. Try again.</string>
+    <string name="no_app">No app on this phone can open this.</string>
+    <string name="choose_file">Choose a file</string>
+</resources>
