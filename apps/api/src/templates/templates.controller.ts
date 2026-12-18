@@ -139,7 +139,7 @@ export class TemplatesController {
 
   /** Live preview of a template (unsaved config) on a sample order. */
   @Post('preview')
-  async preview(@Body() body: { config: any; entityId: string; type?: 'PO' | 'WO' }, @Res() res: Response) {
+  async preview(@Body() body: { config: any; entityId: string; type?: 'PO' | 'WO' | 'QUOTATION' }, @Res() res: Response) {
     const entity = await this.prisma.entity.findUnique({ where: { id: body.entityId } });
     if (!entity) throw fail.notFound('The organisation');
     let cfg: TemplateConfig;
@@ -151,8 +151,8 @@ export class TemplatesController {
     const lh = await this.docs.letterhead(entity, cfg, null);
     const totals = computeTotals({ lines: SAMPLE_LINES as any, charges: [], supplyType: 'INTRA' });
     const html = renderDocumentHtml({
-      kind: body.type === 'WO' ? 'WO' : 'PO',
-      title: body.type === 'WO' ? 'WORK ORDER' : 'PURCHASE ORDER',
+      kind: body.type === 'QUOTATION' ? 'ESTIMATE' : body.type === 'WO' ? 'WO' : 'PO',
+      title: body.type === 'QUOTATION' ? 'QUOTATION' : body.type === 'WO' ? 'WORK ORDER' : 'PURCHASE ORDER',
       status: 'APPROVED',
       number: `${entity.shortCode}KK/26-27/0001`,
       draftRef: 'DRAFT-0001',
@@ -175,6 +175,7 @@ export class TemplatesController {
       signatory: { label: cfg.signatoryLabel, name: cfg.signatoryName, forName: lh.orgName },
       footer: cfg.footer,
       template: cfg,
+      ...(body.type === 'QUOTATION' ? { draftLayout: 0, includeGst: true } : {}),
     });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:");

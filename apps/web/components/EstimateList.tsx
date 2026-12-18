@@ -26,6 +26,9 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
   const toast = useToast();
   const [pct, setPct] = useState('');
   const [shopName, setShopName] = useState('');
+  const [design, setDesign] = useState('');
+  const [chooseColor, setChooseColor] = useState(false);
+  const [draftColor, setDraftColor] = useState('#2456a6');
   const [busy, setBusy] = useState(false);
   const { data: shopData, error: shopError } = useSWR<{ shops: { name: string; address: string | null }[] }>(estimates.length ? `/estimates/${estimates[0].id}` : null, fetcher);
   const bad = pct.trim() !== '' && (!/^-?\d+(\.\d{1,2})?$/.test(pct.trim()) || Number(pct) < -50 || Number(pct) > 200);
@@ -33,7 +36,7 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
   const make = async () => {
     setBusy(true);
     try {
-      const r = await api<{ id: string }>(createUrl, { method: 'POST', json: { marginPct: estimates.length && pct.trim() !== '' ? Number(pct) : null, ...(estimates.length && shopName ? { sourceShopName: shopName } : {}) } });
+      const r = await api<{ id: string }>(createUrl, { method: 'POST', json: { marginPct: estimates.length && pct.trim() !== '' ? Number(pct) : null, ...(estimates.length && shopName ? { sourceShopName: shopName } : {}), ...(design ? { draftLayout: Number(design) } : {}), ...(chooseColor ? { draftColor } : {}) } });
       await onCreated?.();
       router.push(`/estimates/${r.id}`);
     } catch (e) {
@@ -90,6 +93,25 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
               <span className="text-sm text-ink-muted">%</span>
             </span>
           </label>}
+          <label className="min-w-[170px] flex-1 sm:flex-none">
+            <span className="mb-1 block text-sm font-medium">Quotation template (optional)</span>
+            <select className="input" value={design} onChange={(ev) => setDesign(ev.target.value)} disabled={disabled}>
+              <option value="">This site’s saved template</option>
+              {Array.from({ length: 50 }, (_, i) => <option key={i} value={i}>Design {i + 1}</option>)}
+            </select>
+          </label>
+          <div className="min-w-[170px] flex-1 sm:flex-none">
+            <span className="mb-1 block text-sm font-medium">Template color (optional)</span>
+            {chooseColor ? (
+              <div className="flex gap-2">
+                <input type="color" className="input h-11 min-w-16 cursor-pointer p-1" value={draftColor} aria-label="Quotation template color" onChange={(ev) => setDraftColor(ev.target.value)} disabled={disabled} />
+                <button type="button" className="btn-ghost min-h-[44px] px-2 text-xs" onClick={() => setChooseColor(false)} disabled={disabled}>Use site color</button>
+              </div>
+            ) : (
+              <button type="button" className="btn-secondary min-h-[44px] w-full" onClick={() => setChooseColor(true)} disabled={disabled}>Choose color</button>
+            )}
+          </div>
+          <p className="help w-full">{design ? 'The selected design becomes this site’s saved template and must be unused by other sites.' : 'Uses this site’s unique saved design. A first quotation assigns an unused layout automatically.'}{chooseColor ? ' The chosen color is saved with this site’s template.' : ''}</p>
           <Button className="w-full sm:w-auto" variant={estimates.length ? 'secondary' : 'primary'} loading={busy} disabled={disabled || bad} onClick={make}>
             <Plus className="h-4 w-4" /> {estimates.length ? 'Make another quotation' : 'Make quotation'}
           </Button>

@@ -129,7 +129,16 @@ export function sanitizeQuotationContent(c: any, prev: EntityQuotationContent): 
     to: party(c.to),
     sourceShop: c.sourceShop ? { name: String(c.sourceShop.name ?? '').slice(0, 300), address: str(c.sourceShop.address, 1000), gstin: str(c.sourceShop.gstin, 15)?.toUpperCase() ?? null } : null,
     includeGst: c.includeGst === true,
-    ...(Number.isInteger(prev.draftLayout) && prev.draftLayout! >= 0 && prev.draftLayout! < 50 ? { draftLayout: prev.draftLayout } : {}),
+    ...(Number.isInteger(c.draftLayout) && c.draftLayout >= 0 && c.draftLayout < 50
+      ? { draftLayout: c.draftLayout }
+      : Number.isInteger(prev.draftLayout) && prev.draftLayout! >= 0 && prev.draftLayout! < 50
+        ? { draftLayout: prev.draftLayout }
+        : {}),
+    ...(/^#[0-9a-f]{6}$/i.test(c.draftColor ?? '')
+      ? { draftColor: c.draftColor.toLowerCase() }
+      : /^#[0-9a-f]{6}$/i.test(prev.draftColor ?? '')
+        ? { draftColor: prev.draftColor!.toLowerCase() }
+        : {}),
     subject: str(c.subject, 500),
     referenceText: str(c.referenceText, 500),
     referenceDate: isoDate(c.referenceDate),

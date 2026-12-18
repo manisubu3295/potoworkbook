@@ -69,6 +69,7 @@ export interface RenderDoc {
   subject?: string | null;
   includeGst?: boolean;
   draftLayout?: number;
+  draftColor?: string;
   lines: (DocLine & { amountOverride?: Override })[];
   charges: { label: string; amount: number; taxable: boolean }[];
   totals: ComputedTotals;
@@ -240,15 +241,15 @@ tr.grand td{border-top:2px solid #5c2d66;border-bottom:2px solid #5c2d66;backgro
 .items th{background:#f7f3f0;color:#4e3629;border-top:2px solid #4e3629;border-bottom:2px solid #4e3629}
 tr.grand td{border-top:2px solid #4e3629;border-bottom:2px solid #4e3629;background:#f7f3f0}`,
   ];
-  // Five composition systems combine with the ten base designs below. Each system changes
-  // the page's section arrangement and table treatment; color is only a secondary accent.
-  // The MIT-licensed references are documented in docs/quotation-template-sources.md.
+  // The first four compositions adapt the distinct structures in fixtures/q1.png through
+  // fixtures/q4.png: boxed classic, orange modern, dense ledger, and minimalist. The fifth
+  // composition remains an additional layout. Each combines with ten visual families below.
   const compositionVariants = [
-    `.hd{align-items:flex-start;gap:22px;padding:12px 0 10px}
+    `.hd{align-items:flex-start;gap:22px;padding:12px 0 10px;border-bottom:3px double #7b7b7b}
 .hd img{order:2;height:48px}
 .org{order:1}
 .title{text-align:left;margin:16px 0 10px;font-size:16pt;letter-spacing:2px}
-.grid{grid-template-columns:1fr 1.2fr;gap:0;margin:12px 0;border-top:1px solid #9aa4b2;border-bottom:1px solid #9aa4b2}
+.grid{grid-template-columns:1fr 1.2fr;gap:0;margin:12px 0;border:1px solid #9aa4b2}
 .grid>.box{border:0;border-radius:0;padding:10px 12px}
 .grid>.box+ .box{border-left:1px solid #9aa4b2}
 .refs td{padding:3px 4px}
@@ -257,36 +258,39 @@ table.items th{border-bottom:3px solid #fff;padding:8px 6px}
 table.items td{padding:7px 6px}
 tr.grand td{text-align:right}
 .sign{justify-content:flex-start}`,
-    `.hd{flex-direction:column;align-items:center;text-align:center;border:0;padding:0 0 12px}
-.hd img{height:52px;margin-bottom:6px}
-.org{flex:none;width:100%}
-.title{display:table;margin:0 auto 12px;padding:6px 24px;border:1px solid #9aa4b2;font-size:12pt}
-.badges{margin:0 0 12px}
-.grid{grid-template-columns:1fr;gap:0;margin:0 0 12px}
-.grid>.box{border:0;border-top:1px solid #9aa4b2;border-radius:0;padding:8px 2px}
-.grid>.box+ .box{border-top:1px dashed #9aa4b2}
+    `.hd{display:block;text-align:center;border:0;padding:0 0 12px}
+.hd img{display:block;height:52px;margin:0 auto 8px}
+.org{width:100%;text-align:center}
+.org h1{font-size:22pt;letter-spacing:1px}
+.title{display:block;text-align:center;margin:14px -12mm 16px;padding:11px 24px;background:#f58200;color:#fff!important;border:0;font-size:15pt;letter-spacing:4px}
+.badges{text-align:center;margin:0 0 14px}
+.grid{grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px;border:0}
+.grid>.box{border:0;border-radius:4px;padding:9px;background:#fff3e6}
+.grid>.box+ .box{border:0}
 .refs{display:grid;grid-template-columns:1fr 1fr}
 .refs tr{display:flex;justify-content:space-between;padding:2px 8px;border-bottom:1px dotted #bbc2cc}
 table.items{border-collapse:separate;border-spacing:0 3px}
 table.items th{padding:8px}
-table.items td{border:0;padding:7px 6px}
-table.items tbody tr:not(.sum):not(.grand) td:first-child{border-left:3px solid #9aa4b2}
+table.items td{border:0;padding:8px 6px}
+table.items tbody tr:not(.sum):not(.grand) td:first-child{border-left:4px solid #9aa4b2}
 tr.sum td{padding-top:4px}
 .sign{justify-content:center}`,
-    `.hd{flex-direction:row-reverse;align-items:flex-start;border-bottom:0;border-top:4px solid #9aa4b2;padding:10px 0 0}
+    `.hd{flex-direction:row-reverse;align-items:flex-start;border:0;border-top:7px solid #9aa4b2;padding:10px 0 0}
 .hd img{height:64px}
 .org{text-align:right}
-.title{text-align:right;margin:14px 0 5px;font-size:18pt;letter-spacing:0}
+.org h1{font-size:14pt;text-transform:uppercase;letter-spacing:2px}
+.title{text-align:right;margin:14px 0 5px;font-size:24pt;letter-spacing:0}
 .badges{text-align:right;margin:0 0 10px}
-.grid{grid-template-columns:1.5fr .8fr;gap:12px;margin:10px 0}
+.grid{grid-template-columns:1.5fr .8fr;gap:20px;margin:10px 0}
 .grid>.box{border:0;border-top:2px solid #9aa4b2;border-radius:0;padding:8px 0}
 .grid>.box:first-child{order:2;text-align:right}
 .grid>.box:last-child{order:1}
 .refs td{padding:3px 0;border-bottom:1px solid #e1e4e9}
-table.items th{text-align:center;padding:7px 4px}
-table.items td{border-bottom:1px dashed #b8bec8;padding:6px 5px}
+table.items{border-collapse:collapse;border:1px solid #9aa4b2;border-top:3px solid #9aa4b2}
+table.items th{text-align:center;padding:6px 4px;border:1px solid #9aa4b2}
+table.items td{border:1px solid #c9cdd3;padding:5px 4px}
 tr.sum td{border:0}
-tr.grand td{text-align:right;border-top:3px double #9aa4b2}
+tr.grand td{text-align:right;border-top:4px double #9aa4b2}
 .sign{justify-content:flex-end;margin-top:38px}`,
     `.hd{border:0;border-left:7px solid #9aa4b2;padding:4px 0 4px 12px}
 .hd img{height:46px}
@@ -323,19 +327,23 @@ tr.grand td{text-align:right;border-top:3px double #9aa4b2}
 .sign{justify-content:center}`,
   ];
   const layoutPalettes = [
-    { accent: '#0f5257', tint: '#edf6f6', line: '#a9cbcd' },
+    { accent: '#666666', tint: '#f1f1f1', line: '#b8b8b8' },
+    { accent: '#f58200', tint: '#fff3e6', line: '#f5c58e' },
     { accent: '#243f73', tint: '#eff3fa', line: '#b8c7df' },
+    { accent: '#222222', tint: '#ffffff', line: '#c8c8c8' },
     { accent: '#37623b', tint: '#f0f6ef', line: '#bfd0bc' },
-    { accent: '#7a263a', tint: '#faf0f2', line: '#d9bec5' },
-    { accent: '#8c4318', tint: '#fbf3ee', line: '#d8b49d' },
   ];
   const quotationLayouts = draftLayouts.flatMap((structure, structureIndex) => compositionVariants.map((composition, compositionIndex) => {
-    const palette = layoutPalettes[(structureIndex + compositionIndex) % layoutPalettes.length];
+    const palette = compositionIndex === 1
+      ? layoutPalettes[1]
+      : compositionIndex === 3
+        ? layoutPalettes[3]
+        : layoutPalettes[(structureIndex + compositionIndex) % layoutPalettes.length];
     return `${structure}
 ${composition}
 .hd{border-color:${palette.accent}!important;background-color:${palette.tint}!important}
 .org h1,.title,.words b,.box .lbl{color:${palette.accent}!important}
-.title{border-color:${palette.accent}!important;background-color:${palette.tint}!important}
+.title{border-color:${palette.accent}!important;background-color:${compositionIndex === 1 ? '#f58200' : palette.tint}!important;color:${compositionIndex === 1 ? '#fff' : palette.accent}!important}
 .box{border-color:${palette.line}!important}
 .items th{border-color:${palette.accent}!important;background-color:${palette.accent}!important;color:#fff!important}
 .items td,.items th{border-color:${palette.line}!important}
@@ -347,6 +355,14 @@ tr.grand td{border-color:${palette.accent}!important;background-color:${palette.
   const layout = d.kind === 'ESTIMATE'
     ? Number.isInteger(d.draftLayout) && d.draftLayout! >= 0 && d.draftLayout! < quotationLayouts.length ? d.draftLayout! : fallbackLayout
     : 0;
+  const draftAccent = /^#[0-9a-f]{6}$/i.test(d.draftColor ?? '') ? d.draftColor! : null;
+  const draftTint = draftAccent ? `#${[1, 3, 5].map((at) => Math.round(parseInt(draftAccent.slice(at, at + 2), 16) * 0.12 + 255 * 0.88).toString(16).padStart(2, '0')).join('')}` : null;
+  const quotationColor = d.kind === 'ESTIMATE' && draftAccent && draftTint ? `
+.hd{border-color:${draftAccent}!important}
+.org h1,.words b,.box .lbl{color:${draftAccent}!important}
+.title{border-color:${draftAccent}!important;background-color:${layout % 5 === 1 ? draftAccent : draftTint}!important;color:${layout % 5 === 1 ? '#fff' : draftAccent}!important}
+.items th{border-color:${draftAccent}!important;background-color:${draftAccent}!important}
+tr.grand td{border-color:${draftAccent}!important;background-color:${draftTint}!important}` : '';
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(d.title)} ${esc(numberText)}</title><style>
 ${fonts()}
 @page { size: ${t.paper}; margin: 14mm 12mm 18mm 12mm; }
@@ -389,6 +405,7 @@ thead { display: table-header-group; } tr { page-break-inside: avoid; }
 .foot { margin-top: 14px; font-size: 8pt; color: ${th.muted}; text-align: center; }
 .wm { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 80pt; color: rgba(20,48,90,.06); transform: rotate(-28deg); font-weight: 700; z-index: -1; }
 ${d.kind === 'ESTIMATE' ? quotationLayouts[layout] : ''}
+${quotationColor}
 </style></head><body${d.kind === 'ESTIMATE' ? ` data-draft-layout="${layout}"` : ''}>
 ${isDraft ? `<div class="wm">DRAFT</div>` : ''}${d.cancelled ? `<div class="wm" style="color:rgba(180,35,24,.08)">CANCELLED</div>` : ''}
 <div class="hd">

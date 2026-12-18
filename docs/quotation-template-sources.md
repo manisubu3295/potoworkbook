@@ -1,17 +1,10 @@
 # Quotation template designs
 
-The quotation PDF renderer provides 50 adapted designs formed from ten base design families and five structural compositions. The compositions change the placement and alignment of the header, title, customer and reference panels, line-item table, totals, and signature. Each combination also receives a restrained accent palette; color is not the only difference. The layout references were downloaded from [RHShoumik/free-invoice-generator](https://github.com/RHShoumik/free-invoice-generator), which publishes 21 layouts and five presets per layout (105 designs total) under the MIT License. Invoice layouts were adapted for this app's quotation fields and GST table.
+The quotation gallery offers 50 designs. Its first four compositions adapt the supplied visual references in `fixtures/q1.png` through `fixtures/q4.png`, and `fixtures/All.png` informs the wider color and layout variety across the gallery:
 
-The application keeps the document data, totals, letterhead and PDF rendering in its own renderer. The downloaded repository's invoice editor and export implementation are not included.
+1. **Q1: Classic boxed** — compact letterhead, bordered customer and reference panels, and a ruled item table.
+2. **Q2: Orange modern** — centered brand header, strong orange quotation band, warm party panels, and softly striped items.
+3. **Q3: Ledger** — dense, right aligned metadata and a tightly ruled table for a formal accounting document.
+4. **Q4: Minimal** — monochrome typography, open whitespace, simple item rows, and restrained rules.
 
-## License notice
-
-MIT License
-
-Copyright (c) 2026 Invoice Generator contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+The fifth composition remains an additional variation. Each composition is combined with ten visual families, while the composition determines the structural arrangement and its accent palette. Each site has its own saved quotation design and optional custom accent color. The first quotation assigns an unused layout, and later quotations at that site reuse it. A global allocator prevents two sites from saving the same layout. Users can choose a design and optional color during creation or change the current quotation from its preview; saving as the site's template assigns it for future quotations. The document fields and calculations remain shared across designs.

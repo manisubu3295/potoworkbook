@@ -1,5 +1,4 @@
 import { Body, Controller, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
-import { randomInt } from 'node:crypto';
 import { ApiTags } from '@nestjs/swagger';
 import { copyLines, displayDate, EntityQuotationContent, OrderContent, toLocalIso } from '@pow/core';
 import type { Response } from 'express';
@@ -24,8 +23,9 @@ import { NumberingService } from '../numbering/numbering.service';
 const ESTIMATE_TITLES = ['QUOTATION', 'RATE STATEMENT'];
 const MAX_PER_PURCHASE = 10;
 const QUOTATION_LAYOUT_COUNT = 50;
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
-/** Quotation GST is opt-in; when off, both the printed and stored total exclude tax. */
+/** Quotation GST is included by default; when switched off, printed and stored totals exclude tax. */
 function estimateTotals(content: EntityQuotationContent) {
   if (content.includeGst === true) return contentTotals(content);
   return contentTotals({
@@ -100,7 +100,7 @@ export class EstimateController {
   /** Make the estimate from the checked items list, before the PO/WO. This is the usual way. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post('purchases/:billId/estimate')
-  async fromBill(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Body() body: { title?: string; marginPct?: number | string | null; sourceShopName?: string }) {
+  async fromBill(@CurrentUser() u: AuthUser, @Param('billId') billId: string, @Body() body: { title?: string; marginPct?: number | string | null; sourceShopName?: string; draftLayout?: number; draftColor?: string }) {
     const pct = marginOf(body.marginPct);
     const b = await this.prisma.bill.findUnique({ where: { id: billId } });
     if (!b || b.kind !== 'BILL') throw fail.notFound('The purchase');
@@ -123,13 +123,13 @@ export class EstimateController {
     content.sourceShop = scannedShopFromBill(b);
     if (body.sourceShopName) content.sourceShop = await this.sourceShop(b.siteId, body.sourceShopName, billId);
     if (b.billDate) content.estimateDate = toLocalIso(new Date(new Date(b.billDate).getTime() - 5 * 24 * 60 * 60 * 1000));
-    return this.save(u, content, { entityId: b.entityId, districtId: b.districtId, siteId: b.siteId, billId, orderId: order?.id ?? null });
+    return this.save(u, content, { entityId: b.entityId, districtId: b.districtId, siteId: b.siteId, billId, orderId: order?.id ?? null }, this.requestedLayout(body.draftLayout, null), this.requestedColor(body.draftColor));
   }
 
   /** For an order made without an items list. */
   @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
   @Post('orders/:orderId/estimate')
-  async create(@CurrentUser() u: AuthUser, @Param('orderId') orderId: string, @Body() body: { title?: string; marginPct?: number | string | null; sourceShopName?: string }) {
+  async create(@CurrentUser() u: AuthUser, @Param('orderId') orderId: string, @Body() body: { title?: string; marginPct?: number | string | null; sourceShopName?: string; draftLayout?: number; draftColor?: string }) {
     const pct = marginOf(body.marginPct);
     const o = await this.order(u, orderId);
     if (o.status === 'CANCELLED') throw fail.bad('This order is cancelled.');
@@ -147,43 +147,107 @@ export class EstimateController {
     }
     if (body.sourceShopName) content.sourceShop = await this.sourceShop(o.siteId, body.sourceShopName, o.billId);
     if (o.billDate) content.estimateDate = toLocalIso(new Date(new Date(o.billDate).getTime() - 5 * 24 * 60 * 60 * 1000));
-    return this.save(u, content, { entityId: o.entityId, districtId: o.districtId, siteId: o.siteId, billId: o.billId, orderId });
+    return this.save(u, content, { entityId: o.entityId, districtId: o.districtId, siteId: o.siteId, billId: o.billId, orderId }, this.requestedLayout(body.draftLayout, null), this.requestedColor(body.draftColor));
   }
 
-  private async save(u: AuthUser, content: EntityQuotationContent, to: { entityId: string; districtId: string; siteId: string; billId: string | null; orderId: string | null }) {
-    const totals = estimateTotals(content);
-    const e = await this.prisma.$transaction(async (tx) => {
-      // Serialize layout selection across this site so two new quotations cannot get the same design.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'draft-layout-site:' + to.siteId}))::text`;
-      const count = await tx.estimate.count({ where: to.billId ? { billId: to.billId } : { orderId: to.orderId } });
-      if (count >= MAX_PER_PURCHASE) throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`);
-      const siteLayouts = await tx.$queryRaw<{ layout: number }[]>`
-        SELECT DISTINCT (e."content"->>'draftLayout')::int AS layout
-        FROM "Estimate" e
-        LEFT JOIN "Bill" b ON b."id" = e."billId"
-        LEFT JOIN "Order" o ON o."id" = e."orderId"
-        WHERE (b."siteId" = ${to.siteId} OR o."siteId" = ${to.siteId})
-          AND e."content" ? 'draftLayout'
-          AND e."content"->>'draftLayout' ~ '^[0-9]+$'
-      `;
-      const used = new Set(siteLayouts.map((row) => row.layout).filter((layout) => layout >= 0 && layout < QUOTATION_LAYOUT_COUNT));
-      let available = Array.from({ length: QUOTATION_LAYOUT_COUNT }, (_, i) => i).filter((i) => !used.has(i));
-      if (!available.length) {
-        const latest = await tx.$queryRaw<{ layout: number }[]>`
-          SELECT (e."content"->>'draftLayout')::int AS layout
+  private requestedLayout(requested: number | undefined, fallback: number | null): number | undefined {
+    if (requested === undefined) return fallback ?? undefined;
+    if (!Number.isInteger(requested) || requested < 0 || requested >= QUOTATION_LAYOUT_COUNT) throw fail.bad('Choose a quotation design from 1 to 50.');
+    return requested;
+  }
+
+  private requestedColor(color: string | undefined): string | undefined {
+    if (color === undefined || color === '') return undefined;
+    if (!HEX_COLOR.test(color)) throw fail.bad('Choose a valid quotation color.');
+    return color.toLowerCase();
+  }
+
+  private async saveSiteQuotationTemplate(u: AuthUser, siteId: string, body: { layout?: number; color?: string }) {
+    if (!Number.isInteger(body?.layout) || body.layout! < 0 || body.layout! >= QUOTATION_LAYOUT_COUNT) throw fail.bad('Choose a quotation design from 1 to 50.');
+    if (body.color !== undefined && !HEX_COLOR.test(body.color)) throw fail.bad('Choose a valid quotation color.');
+    const site = await this.prisma.site.findUnique({ where: { id: siteId }, select: { id: true, name: true, districtId: true } });
+    if (!site) throw fail.notFound('The site');
+    assertDistrict(u, site.districtId);
+    const layout = body.layout!;
+    const key = `quotationTemplate:site:${siteId}`;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('quotation-layout-global'))::text`;
+      const sites = await tx.setting.findMany({ where: { key: { startsWith: 'quotationTemplate:site:' } }, select: { key: true, value: true } });
+      const assignedElsewhere = sites.some((row) => row.key !== key && Number((row.value as any)?.layout) === layout);
+      const legacyLayouts = await tx.$queryRaw<{ siteId: string; layout: number }[]>`
+        SELECT "siteId", layout FROM (
+          SELECT COALESCE(b."siteId", o."siteId") AS "siteId",
+            (e."content"->>'draftLayout')::int AS layout,
+            ROW_NUMBER() OVER (PARTITION BY COALESCE(b."siteId", o."siteId") ORDER BY e."createdAt" DESC) AS rn
           FROM "Estimate" e
           LEFT JOIN "Bill" b ON b."id" = e."billId"
           LEFT JOIN "Order" o ON o."id" = e."orderId"
-          WHERE (b."siteId" = ${to.siteId} OR o."siteId" = ${to.siteId})
-            AND e."content" ? 'draftLayout'
-            AND e."content"->>'draftLayout' ~ '^[0-9]+$'
-          ORDER BY e."createdAt" DESC
-          LIMIT 1
-        `;
-        const last = latest[0]?.layout;
-        available = Array.from({ length: QUOTATION_LAYOUT_COUNT }, (_, i) => i).filter((i) => i !== last);
+          WHERE e."content" ? 'draftLayout' AND e."content"->>'draftLayout' ~ '^[0-9]+$'
+        ) recent WHERE rn = 1
+      `;
+      const sitesWithTemplates = new Set(sites.map((row) => row.key.slice('quotationTemplate:site:'.length)));
+      const usedElsewhere = legacyLayouts.some((row) => row.siteId !== siteId && !sitesWithTemplates.has(row.siteId) && row.layout === layout);
+      if (assignedElsewhere || usedElsewhere) throw fail.conflict(`Design ${layout + 1} is already assigned to another site. Choose an unused design.`);
+      const current = await tx.setting.findUnique({ where: { key } });
+      const currentValue = (current?.value ?? {}) as Record<string, unknown>;
+      await tx.setting.upsert({ where: { key }, create: { key, value: { layout, ...(body.color ? { color: body.color.toLowerCase() } : {}) } }, update: { value: { ...currentValue, layout, ...(body.color ? { color: body.color.toLowerCase() } : {}) } } });
+    });
+    await this.audit.log(u, 'UPDATE', 'Setting', key, null, { siteId, layout, color: body.color ?? null });
+  }
+
+  private async save(u: AuthUser, content: EntityQuotationContent, to: { entityId: string; districtId: string; siteId: string; billId: string | null; orderId: string | null }, preferredLayout?: number, preferredColor?: string) {
+    const totals = estimateTotals(content);
+    const e = await this.prisma.$transaction(async (tx) => {
+      // Reserve layouts across all sites so each site's saved quotation design is structurally unique.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('quotation-layout-global'))::text`;
+      const count = await tx.estimate.count({ where: to.billId ? { billId: to.billId } : { orderId: to.orderId } });
+      if (count >= MAX_PER_PURCHASE) throw fail.bad(`A purchase can have at most ${MAX_PER_PURCHASE} quotations.`);
+      const siteKey = `quotationTemplate:site:${to.siteId}`;
+      const siteTemplate = await tx.setting.findUnique({ where: { key: siteKey } });
+      const assigned = await tx.setting.findMany({ where: { key: { startsWith: 'quotationTemplate:site:' } }, select: { key: true, value: true } });
+      const sitesWithTemplates = new Set(assigned.map((row) => row.key.slice('quotationTemplate:site:'.length)));
+      const assignedElsewhere = new Set(assigned
+        .filter((row) => row.key !== siteKey)
+        .map((row) => Number((row.value as any)?.layout))
+        .filter((layout) => Number.isInteger(layout) && layout >= 0 && layout < QUOTATION_LAYOUT_COUNT));
+      const usedQuotes = await tx.$queryRaw<{ siteId: string; layout: number }[]>`
+        SELECT "siteId", layout FROM (
+          SELECT COALESCE(b."siteId", o."siteId") AS "siteId",
+            (e."content"->>'draftLayout')::int AS layout,
+            ROW_NUMBER() OVER (PARTITION BY COALESCE(b."siteId", o."siteId") ORDER BY e."createdAt" DESC) AS rn
+          FROM "Estimate" e
+          LEFT JOIN "Bill" b ON b."id" = e."billId"
+          LEFT JOIN "Order" o ON o."id" = e."orderId"
+          WHERE e."content" ? 'draftLayout' AND e."content"->>'draftLayout' ~ '^[0-9]+$'
+        ) recent WHERE rn = 1
+      `;
+      const otherSiteLayouts = new Set(usedQuotes.filter((row) => row.siteId !== to.siteId && !sitesWithTemplates.has(row.siteId)).map((row) => row.layout));
+      for (const layout of otherSiteLayouts) assignedElsewhere.add(layout);
+      const savedLayout = Number((siteTemplate?.value as any)?.layout);
+      const hasSavedLayout = Number.isInteger(savedLayout) && savedLayout >= 0 && savedLayout < QUOTATION_LAYOUT_COUNT;
+      const requested = Number.isInteger(preferredLayout) ? preferredLayout : undefined;
+      const savedColor = HEX_COLOR.test(String((siteTemplate?.value as any)?.color ?? '')) ? String((siteTemplate?.value as any).color).toLowerCase() : undefined;
+      const appliedColor = preferredColor ?? savedColor;
+      if (requested !== undefined && assignedElsewhere.has(requested)) throw fail.conflict(`Design ${requested + 1} is already assigned to another site.`);
+      if (requested !== undefined) {
+        content.draftLayout = requested;
+        const value = { ...(siteTemplate?.value as any ?? {}), layout: requested, ...(appliedColor ? { color: appliedColor } : {}) };
+        await tx.setting.upsert({ where: { key: siteKey }, create: { key: siteKey, value }, update: { value } });
+      } else if (hasSavedLayout) {
+        content.draftLayout = savedLayout;
+        if (preferredColor) {
+          const value = { ...(siteTemplate?.value as any ?? {}), layout: savedLayout, color: appliedColor };
+          await tx.setting.upsert({ where: { key: siteKey }, create: { key: siteKey, value }, update: { value } });
+        }
+      } else {
+        const available = Array.from({ length: QUOTATION_LAYOUT_COUNT }, (_, i) => i).filter((i) => !assignedElsewhere.has(i));
+        const layout = requested ?? available[0];
+        if (layout === undefined) throw fail.bad('All 50 quotation designs are assigned to other sites. Add more distinct layouts before assigning another site.');
+        content.draftLayout = layout;
+        const value = { layout, ...(appliedColor ? { color: appliedColor } : {}) };
+        await tx.setting.upsert({ where: { key: siteKey }, create: { key: siteKey, value }, update: { value } });
       }
-      content.draftLayout = available[randomInt(available.length)];
+      if (appliedColor) content.draftColor = appliedColor;
       const created = await tx.estimate.create({ data: { orderId: to.orderId, billId: to.billId, title: content.title, content: content as any, grandTotal: dec(totals.grandTotal), createdById: u.id } });
       const alloc = await this.numbering.allocate(tx, { entityId: to.entityId, districtId: to.districtId, siteId: to.siteId, docType: 'EST', date: created.createdAt, userId: u.id, estimateId: created.id, draftReference: { date: content.estimateDate || toLocalIso(created.createdAt) } });
       const done = await tx.estimate.update({ where: { id: created.id }, data: { number: alloc.number } });
@@ -205,6 +269,8 @@ export class EstimateController {
     const savedShop = (e.content as any)?.sourceShop;
     const firstEstimate = await this.prisma.estimate.findFirst({ where: e.billId ? { billId: e.billId } : { orderId: e.orderId ?? undefined }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } });
     const displayedShop = firstEstimate?.id === e.id && sourceShopSuggestion ? sourceShopSuggestion : savedShop ?? sourceShopSuggestion;
+    const siteQuotationTemplate = owner ? await this.prisma.setting.findUnique({ where: { key: `quotationTemplate:site:${owner.siteId}` } }) : null;
+    const siteQuotationLayout = Number((siteQuotationTemplate?.value as any)?.layout);
     const assigned = owner ? await this.prisma.siteVendor.findMany({ where: { siteId: owner.siteId, vendor: { active: true } }, select: { vendor: { select: { name: true, address: true, gstin: true } } }, orderBy: { vendor: { name: 'asc' } } }) : [];
     const shops = new Map<string, { name: string; address: string | null; gstin: string | null }>();
     for (const { vendor } of assigned) shops.set(vendor.name.trim().toLocaleLowerCase(), vendor);
@@ -214,6 +280,8 @@ export class EstimateController {
       content: displayedShop ? { ...(e.content as any), sourceShop: displayedShop } : e.content,
       defaultHeader: header,
       defaultRecipient: site ? siteRecipient(site) : null,
+      siteId: owner?.siteId ?? null,
+      siteQuotationLayout: Number.isInteger(siteQuotationLayout) && siteQuotationLayout >= 0 && siteQuotationLayout < QUOTATION_LAYOUT_COUNT ? siteQuotationLayout : null,
       shops: [...shops.values()],
       editable: this.editable(u, o?.status ?? null),
       canEditDate: o?.status !== 'CANCELLED' && (u.role !== 'STAFF' || this.editable(u, o?.status ?? null)),
@@ -269,6 +337,9 @@ export class EstimateController {
     if (!ESTIMATE_TITLES.includes(content.title)) content.title = 'QUOTATION';
     if (content.header) await this.notAStore(content.header, o?.billId ?? e.billId);
     const totals = estimateTotals(content);
+    if (owner && Number.isInteger((body.content as any)?.draftLayout) && ((body.content as any).draftLayout !== (prev as any).draftLayout || (body.content as any).draftColor !== (prev as any).draftColor)) {
+      await this.saveSiteQuotationTemplate(u, owner.siteId, { layout: content.draftLayout!, color: content.draftColor });
+    }
     const updated = await this.prisma.estimate.update({ where: { id }, data: { content: content as any, title: content.title, grandTotal: dec(totals.grandTotal) } });
     await this.audit.log(u, 'EDIT', 'Estimate', id, { grandTotal: e.grandTotal, content: prev }, { grandTotal: updated.grandTotal, content });
     if (body.saveHeaderAsDefault && content.header) {
@@ -363,6 +434,7 @@ export async function estimateHtml(prisma: PrismaService, docs: DocumentsService
   const doc: RenderDoc = {
     kind: 'ESTIMATE',
     draftLayout: layoutOverride ?? c.draftLayout,
+    draftColor: c.draftColor,
     title: c.title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'QUOTATION',
     status: 'APPROVED',
     number: e.number,
@@ -439,6 +511,7 @@ function estimateContent(
   }));
   return {
     title: title === 'RATE STATEMENT' ? 'RATE STATEMENT' : 'QUOTATION',
+    includeGst: true,
     to: { name: `${site.name} (site)`, address: site.address },
     subject,
     siteName: site.name,

@@ -85,6 +85,8 @@ export interface EntityQuotationContent {
   includeGst?: boolean;
   /** Saved selection from the fifty site-rotated quotation designs. */
   draftLayout?: number;
+  /** Optional custom accent color saved with the quotation and its site's template. */
+  draftColor?: string;
   subject?: string | null;
   /** Printed date of an internal estimate when moved later than the day it was made (never earlier) */
   estimateDate?: string | null;

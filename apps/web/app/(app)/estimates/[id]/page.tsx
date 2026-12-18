@@ -25,6 +25,8 @@ interface EstimateResponse {
   canEditDate?: boolean;
   order: { id: string; type: 'PO' | 'WO'; status: string; number: string | null; revision: number } | null;
   billId: string | null;
+  siteId?: string | null;
+  siteQuotationLayout?: number | null;
   defaultHeader: EstimateHeader | null;
   defaultRecipient: { name: string; address: string | null } | null;
   shops: { name: string; address: string | null; gstin: string | null }[];
@@ -47,6 +49,7 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryLayout, setGalleryLayout] = useState(e.content.draftLayout ?? 0);
   const [previewKey, setPreviewKey] = useState(0);
+  const [savingSiteDesign, setSavingSiteDesign] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -55,6 +58,10 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
     setDirty(true);
     setSaveError(null);
     setC0((x) => ({ ...x, ...patch }));
+  };
+  const chooseLayout = (layout: number) => {
+    setGalleryLayout(layout);
+    if (c.draftLayout !== layout) setC({ draftLayout: layout });
   };
   const editable = e.editable;
   const saveNow = async () => {
@@ -72,6 +79,22 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
       setSaveError(error?.message || 'Could not save the quotation');
     } finally {
       setSaving(false);
+    }
+  };
+  const saveSiteDesign = async () => {
+    if (!editable || !e.siteId || savingSiteDesign) return;
+    setSavingSiteDesign(true);
+    try {
+      const next = { ...c, draftLayout: galleryLayout };
+      await api(`/estimates/${e.id}`, { method: 'PUT', json: { content: next } });
+      setC0(next);
+      setDirty(false);
+      setPreviewKey((key) => key + 1);
+      toast.ok(`Design ${galleryLayout + 1} saved for this site and quotation`);
+    } catch (error: any) {
+      toast.error(error?.message || 'Could not save the site quotation design');
+    } finally {
+      setSavingSiteDesign(false);
     }
   };
   const madeIso = toLocalIso(new Date(e.createdAt));
@@ -122,16 +145,20 @@ function EstimateEditor({ e }: { e: EstimateResponse }) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="h-section">Quotation design {galleryLayout + 1} of 50</h2>
-                <p className="mt-1 text-sm text-ink-muted">Previewing this quotation’s details. Browsing designs does not change its saved design.</p>
+                <p className="mt-1 text-sm text-ink-muted">Choose a design to mark it for saving. Save below to apply it to this quotation and site.</p>
               </div>
               <div className="flex gap-2">
-                <Button variant="secondary" disabled={galleryLayout === 0} onClick={() => setGalleryLayout((n) => Math.max(0, n - 1))}><ChevronLeft className="h-4 w-4" /> Previous</Button>
-                <Button variant="secondary" disabled={galleryLayout === 49} onClick={() => setGalleryLayout((n) => Math.min(49, n + 1))}>Next <ChevronRight className="h-4 w-4" /></Button>
+                <Button variant="secondary" disabled={galleryLayout === 0} onClick={() => chooseLayout(Math.max(0, galleryLayout - 1))}><ChevronLeft className="h-4 w-4" /> Previous</Button>
+                <Button variant="secondary" disabled={galleryLayout === 49} onClick={() => chooseLayout(Math.min(49, galleryLayout + 1))}>Next <ChevronRight className="h-4 w-4" /></Button>
               </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-navy-50/70 p-3">
+              <p className="text-sm text-ink-soft">This design is saved for this quotation and becomes the unique template for this site’s future quotations.</p>
+              <Button disabled={!editable || !e.siteId || savingSiteDesign} loading={savingSiteDesign} onClick={saveSiteDesign}>Use design {galleryLayout + 1} for this site</Button>
             </div>
             <div className="mt-4 grid grid-cols-5 gap-2 sm:grid-cols-10" role="group" aria-label="Select a quotation design preview">
               {Array.from({ length: 50 }, (_, index) => (
-                <button key={index} type="button" aria-pressed={galleryLayout === index} onClick={() => setGalleryLayout(index)} className={clsx('min-h-[40px] rounded-md border text-sm font-medium tabular-nums', galleryLayout === index ? 'border-navy-700 bg-navy-700 text-white' : 'border-line bg-white text-ink-soft hover:bg-navy-50')}>
+                <button key={index} type="button" aria-pressed={galleryLayout === index} onClick={() => chooseLayout(index)} className={clsx('min-h-[40px] rounded-md border text-sm font-medium tabular-nums', galleryLayout === index ? 'border-navy-700 bg-navy-700 text-white' : 'border-line bg-white text-ink-soft hover:bg-navy-50')}>
                   {index + 1}
                 </button>
               ))}

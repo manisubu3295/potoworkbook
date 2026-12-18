@@ -60,7 +60,7 @@ export default function TemplatesPage() {
 
   // live preview (debounced)
   const [html, setHtml] = useState('');
-  const [type, setType] = useState<'PO' | 'WO'>('PO');
+  const [type, setType] = useState<'PO' | 'WO' | 'QUOTATION'>('PO');
   useEffect(() => {
     if (!cfg || !entityId) return;
     const h = setTimeout(async () => {
@@ -94,7 +94,7 @@ export default function TemplatesPage() {
       <Link href="/settings" className="inline-flex min-h-[36px] items-center gap-1 text-sm text-ink-muted hover:text-navy-800">
         <ChevronLeft className="h-4 w-4" /> Settings
       </Link>
-      <PageHeader title="Header templates" subtitle="The letterhead and layout of PO, WO and quotation PDFs. Each save is a new version; documents keep the version they were made with." />
+      <PageHeader title="Header templates" subtitle="Organisation letterheads for PO, WO and quotation PDFs. Quotation designs are saved separately for each site from the quotation preview." />
       <div className="flex flex-wrap items-end gap-2">
         {entities.length > 1 && (
           <Field label="Organisation" className="min-w-[220px]">
@@ -213,9 +213,9 @@ export default function TemplatesPage() {
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm text-ink-muted">Live preview (sample data)</span>
               <div role="radiogroup" aria-label="Preview type" className="flex rounded-lg bg-navy-50/70 p-1 text-sm">
-                {(['PO', 'WO'] as const).map((t) => (
+                {(['PO', 'WO', 'QUOTATION'] as const).map((t) => (
                   <button key={t} role="radio" aria-checked={type === t} onClick={() => setType(t)} className={clsx('min-h-[32px] rounded-md px-3', type === t ? 'bg-white font-semibold shadow-card' : 'text-ink-muted')}>
-                    {t}
+                    {t === 'QUOTATION' ? 'Quote' : t}
                   </button>
                 ))}
               </div>
