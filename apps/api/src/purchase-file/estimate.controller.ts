@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { copyLines, displayDate, EntityQuotationContent, OrderContent, toLocalIso } from '@pow/core';
 import type { Response } from 'express';
