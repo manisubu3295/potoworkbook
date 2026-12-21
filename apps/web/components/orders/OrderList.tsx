@@ -70,6 +70,7 @@ export function OrderList({ base, empty }: { base: Record<string, string>; empty
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const all = new URLSearchParams({
     ...(base.fy ? { fy: base.fy } : {}),
+    ...(base.siteId ? { siteId: base.siteId } : {}),
     ...(base.status === 'APPROVED' ? { status: 'APPROVED' } : {}),
     ...(type ? { type } : {}),
     ...(from ? { from } : {}),

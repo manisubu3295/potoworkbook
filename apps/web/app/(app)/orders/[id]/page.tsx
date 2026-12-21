@@ -57,6 +57,8 @@ interface OrderResponse {
   canApprove: boolean;
   canAmend: boolean;
   canCancel: boolean;
+  canDiscard?: boolean;
+  canEditNumber?: boolean;
   billDateLocked: boolean;
   lineDates?: Record<string, string>;
 }
@@ -133,7 +135,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
   }));
   const [view, setView] = useState<'edit' | 'preview'>(order.canEdit || order.canEditDates ? 'edit' : 'preview');
   const [previewKey, setPreviewKey] = useState(0);
-  const [confirm, setConfirm] = useState<null | 'approve' | 'cancel' | 'return'>(null);
+  const [confirm, setConfirm] = useState<null | 'approve' | 'cancel' | 'return' | 'discard' | 'number'>(null);
   const [busy, setBusy] = useState(false);
   const save = useAutosave<Doc>(
     `order:${order.id}`,
@@ -203,7 +205,7 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
     try {
       await flush();
       const r = await api<any>(`/orders/${order.id}/${path}`, { method: 'POST', json: body ?? {} });
-      if (ok) toast.ok(ok.replace('{number}', r?.number ?? ''));
+      if (ok) toast.ok(ok.replace('{number}', r?.number ?? ''), r?.renumbered?.length ? { detail: `It is back-dated, so ${r.renumbered.length} later order${r.renumbered.length > 1 ? 's' : ''} moved up one number.` } : undefined);
       reload();
       return r;
     } catch (e) {
@@ -238,7 +240,14 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
       <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm text-ink-muted">{isWO ? 'Work Order' : 'Purchase Order'}</p>
-          <h1 className="h-page truncate tabular-nums">{name}</h1>
+          <div className="flex items-center gap-1">
+            <h1 className="h-page truncate tabular-nums">{name}</h1>
+            {order.canEditNumber && (
+              <button aria-label="Change the order number" className="rounded-lg p-2 text-navy-700 hover:bg-navy-50" onClick={() => setConfirm('number')}>
+                <Pencil className="h-4 w-4" />
+              </button>
+            )}
+          </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <StatusBadge status={order.status} />
             {order.canEdit && <span className={clsx('text-xs', save.state === 'error' ? 'text-danger' : 'text-ink-muted')}>{saveLabel(save.state)}</span>}
@@ -578,7 +587,12 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
                   <Copy className="h-4 w-4" /> Make a copy
                 </Button>
               )}
-              {order.canCancel && (
+              {order.canDiscard && (
+                <Button variant="ghost" className="text-danger" onClick={() => setConfirm('discard')}>
+                  <Trash2 className="h-4 w-4" /> Discard draft
+                </Button>
+              )}
+              {order.canCancel && order.status === 'APPROVED' && (
                 <Button variant="ghost" className="text-danger" onClick={() => setConfirm('cancel')}>
                   Cancel order
                 </Button>
@@ -608,9 +622,9 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
         title={`Approve this ${isWO ? 'Work Order' : 'Purchase Order'}?`}
         body={`${
           order.olderWaiting?.length
-            ? `Older orders of this site are still waiting (${order.olderWaiting.map((x) => x.draftRef).join(', ')}). Approve those first to keep the numbers in date order. `
+            ? `Older orders of this site are still waiting (${order.olderWaiting.map((x) => x.draftRef).join(', ')}). `
             : ''
-        }It gets its number and the items go to the workbook and stock. This cannot be undone.`}
+        }It gets its number in date order: if it is dated before orders already approved, it takes the first of their numbers and they move up one. The items go to the workbook and stock.`}
         confirmLabel="Approve"
         onConfirm={() => act('approve', undefined, 'Approved: {number}')}
         onClose={() => setConfirm(null)}
@@ -624,8 +638,77 @@ function OrderEditor({ order, reload }: { order: OrderResponse; reload: () => vo
         onSubmit={(reason) => act('cancel', { reason }, 'Order cancelled')}
         onClose={() => setConfirm(null)}
       />
+      <ConfirmDialog
+        open={confirm === 'discard'}
+        title="Discard this draft?"
+        body="The draft is deleted. The bill goes back to ready for an order, and its quotations stay with the bill. This cannot be undone."
+        confirmLabel="Discard draft"
+        danger
+        onConfirm={async () => {
+          setBusy(true);
+          try {
+            await api(`/orders/${order.id}`, { method: 'DELETE' });
+            toast.ok('Draft discarded');
+            router.push(order.billId ? `/purchases/${order.billId}` : order.site ? `/sites/${order.site.id}` : '/orders');
+          } catch (e) {
+            toast.error(e);
+          } finally {
+            setBusy(false);
+            setConfirm(null);
+          }
+        }}
+        onClose={() => setConfirm(null)}
+      />
+      <NumberDialog
+        open={confirm === 'number'}
+        current={order.number ?? ''}
+        kind={isWO ? 'WO' : 'PO'}
+        onClose={() => setConfirm(null)}
+        onSave={async (number) => {
+          try {
+            await api(`/orders/${order.id}/number`, { method: 'PUT', json: { number } });
+            toast.ok(`Number changed to ${number}`);
+            setConfirm(null);
+            reload();
+          } catch (e) {
+            toast.error(e);
+          }
+        }}
+      />
       <ReasonDialog open={confirm === 'return'} title="Send back for corrections?" body="The person who made it can correct it and send it again." label="Send back" onSubmit={(reason) => act('return', { reason }, 'Sent back')} onClose={() => setConfirm(null)} />
     </div>
+  );
+}
+
+/** Admin: type a different number for an approved order (for example to match a paper PO). */
+function NumberDialog({ open, current, kind, onSave, onClose }: { open: boolean; current: string; kind: 'PO' | 'WO'; onSave: (n: string) => Promise<void>; onClose: () => void }) {
+  const [value, setValue] = useState(current);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setValue(current), [open, current]);
+  const v = value.trim();
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={`Change the ${kind} number`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Go back
+          </Button>
+          <Button loading={busy} disabled={!v || v === current} onClick={async () => (setBusy(true), await onSave(v), setBusy(false))}>
+            Save number
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-ink-muted">
+        Only if needed, for example to match a paper order. The PDF, workbook and reports use the new number. It cannot be the number of another {kind}. A number typed here stays as typed when a back-dated order moves the others.
+      </p>
+      <Field label={`${kind} number`}>
+        <input className="input font-mono" value={value} maxLength={60} onChange={(e) => setValue(e.target.value)} autoFocus />
+      </Field>
+    </Modal>
   );
 }
 
@@ -801,7 +884,7 @@ function PurchaseFilePanel({ order, onChange }: { order: OrderResponse; onChange
       </p>
 
       <h3 className="mt-4 text-sm font-semibold">Quotations</h3>
-      <EstimateList estimates={order.estimates} createUrl={`/orders/${order.id}/estimate`} canCreate={order.status !== 'CANCELLED' && can('createDraft')} onCreated={onChange} />
+      <EstimateList estimates={order.estimates} createUrl={`/orders/${order.id}/estimate`} canCreate={order.status !== 'CANCELLED' && can('createDraft')} canDelete={order.status !== 'CANCELLED' && can('createDraft') && (order.status !== 'APPROVED' || can('approve'))} onCreated={onChange} />
 
       <div className="mt-4 flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm">
         <span className="min-w-0 flex-1">

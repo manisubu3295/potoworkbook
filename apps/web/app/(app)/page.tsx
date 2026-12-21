@@ -169,6 +169,7 @@ function AddSite({ onClose, onAdded }: { onClose: () => void; onAdded: () => voi
   const { me, rememberPrefs } = useSession();
   const toast = useToast();
   const [name, setName] = useState('');
+  const [code, setCode] = useState('');
   const [districtId, setDistrictId] = useState<string>(me?.prefs?.districtId ?? (me?.districts.length === 1 ? me.districts[0].id : ''));
   const [busy, setBusy] = useState(false);
   return (
@@ -187,7 +188,7 @@ function AddSite({ onClose, onAdded }: { onClose: () => void; onAdded: () => voi
             onClick={async () => {
               setBusy(true);
               try {
-                await api('/workspace/sites', { method: 'POST', json: { name: name.trim(), districtId } });
+                await api('/workspace/sites', { method: 'POST', json: { name: name.trim(), districtId, ...(code ? { code } : {}) } });
                 rememberPrefs({ districtId });
                 toast.ok(`Site "${name.trim()}" added`);
                 onAdded();
@@ -208,6 +209,9 @@ function AddSite({ onClose, onAdded }: { onClose: () => void; onAdded: () => voi
       </Field>
       <Field label="District" className="mt-3">
         <SearchSelect ariaLabel="District" value={districtId} onChange={setDistrictId} options={(me?.districts ?? []).map((d) => ({ value: d.id, label: d.name, hint: d.code })).sort((a, b) => a.label.localeCompare(b.label))} placeholder="Pick district" />
+      </Field>
+      <Field label="Site code (optional)" className="mt-3" help={`2 or 3 letters, printed in this site's PO, WO and indent numbers, e.g. AVKK/01/26-27. Left empty, the district code is used. You can add or change it later in the site's details.`}>
+        <input className="input font-mono uppercase" value={code} maxLength={3} placeholder="e.g. KK" onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} />
       </Field>
       <p className="help mt-3">You fill in the addresses the first time you open the site.</p>
     </Modal>

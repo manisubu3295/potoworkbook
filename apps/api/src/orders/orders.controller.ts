@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { DocType, OrderStatus, Prisma } from '@prisma/client';
@@ -195,6 +195,39 @@ export class OrdersController {
     };
   }
 
+  /**
+   * The Orders page: for one financial year, each site with its count of completed (approved) POs and WOs,
+   * and of orders still open (draft or waiting).
+   */
+  @Get('by-site')
+  async bySite(@CurrentUser() u: AuthUser, @Query('fy') fy?: string) {
+    const where: Prisma.OrderWhereInput = { ...(districtWhere(u) as any) };
+    const start = fy ? fyStart(fy) : null;
+    if (start) {
+      const r = fyRange(start);
+      where.docDate = { gte: new Date(`${r.from}T00:00:00+05:30`), lte: new Date(`${r.to}T23:59:59+05:30`) };
+    }
+    const groups = await this.prisma.order.groupBy({ by: ['siteId', 'type', 'status'], where, _count: { _all: true }, _sum: { grandTotal: true } });
+    const siteIds = [...new Set(groups.map((g) => g.siteId))];
+    const sites = await this.prisma.site.findMany({ where: { id: { in: siteIds } }, select: { id: true, name: true, code: true, district: { select: { name: true } } } });
+    return sites
+      .map((s) => {
+        const mine = groups.filter((g) => g.siteId === s.id);
+        const n = (f: (g: (typeof mine)[number]) => boolean) => mine.filter(f).reduce((a, g) => a + g._count._all, 0);
+        return {
+          siteId: s.id,
+          site: s.name,
+          code: s.code,
+          district: s.district.name,
+          po: n((g) => g.type === 'PO' && g.status === 'APPROVED'),
+          wo: n((g) => g.type === 'WO' && g.status === 'APPROVED'),
+          open: n((g) => g.status === 'DRAFT' || g.status === 'PENDING_APPROVAL'),
+          total: mine.filter((g) => g.status === 'APPROVED').reduce((a, g) => a + Number(g._sum.grandTotal ?? 0), 0),
+        };
+      })
+      .sort((a, b) => a.site.localeCompare(b.site));
+  }
+
   @Get(':id')
   async get(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     const o = await this.load(u, id);
@@ -258,6 +291,9 @@ export class OrdersController {
       // approved orders are edited directly now; the old "amend with a reason" stays only for old clients
       canAmend: false,
       canCancel: isAdmin(u) && o.status !== 'CANCELLED',
+      // approved orders are never deleted; a draft (or one waiting for approval) can be thrown away
+      canDiscard: EDITABLE.includes(o.status) && u.role !== 'VIEWER' && (isAdmin(u) || o.createdById === u.id),
+      canEditNumber: isAdmin(u) && !!o.number && o.status !== 'CANCELLED',
       billDateLocked: !!o.billId,
       lineDates: await this.lineDates(o),
     };
@@ -580,11 +616,69 @@ export class OrdersController {
       const bill = o.billId ? await tx.bill.findUnique({ where: { id: o.billId }, select: { billNo: true } }) : null;
       const rows = workbookRows(o, o.content as unknown as OrderContent, o.billDate ?? o.docDate, bill?.billNo);
       if (rows.length) await tx.workbookEntry.createMany({ data: rows });
-      await this.audit.log(u, 'APPROVE', 'Order', id, { status: 'PENDING_APPROVAL' }, { status: 'APPROVED', number: alloc.number, workbookRows: rows.length }, tx);
-      return o;
+      await this.audit.log(u, 'APPROVE', 'Order', id, { status: 'PENDING_APPROVAL' }, { status: 'APPROVED', number: alloc.number, workbookRows: rows.length, ...(alloc.renumbered?.length ? { renumbered: alloc.renumbered.length } : {}) }, tx);
+      for (const r of alloc.renumbered ?? [])
+        await this.audit.log(u, 'RENUMBER', 'Order', r.orderId, { number: r.from }, { number: r.to, reason: `Back-dated order ${alloc.number} placed before it` }, tx);
+      return Object.assign(o, { renumbered: alloc.renumbered ?? [] });
     });
     await this.notify.notify([o0.createdById].filter((x) => x !== u.id), 'ORDER_APPROVED', `${result.type} ${result.number} approved`, (o0.content as any)?.vendor?.name, `/orders/${id}`);
-    return { ok: true, number: result.number };
+    return { ok: true, number: result.number, renumbered: result.renumbered };
+  }
+
+  /**
+   * Admin: type a different number on an approved order (e.g. to match a paper PO). It must not be the number of
+   * another order of the same kind. The workbook follows; a hand-typed number is kept as typed when later
+   * back-dated orders move the count.
+   */
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @Put(':id/number')
+  async setNumber(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() body: { number?: string }) {
+    const o = await this.load(u, id);
+    if (!o.number) throw fail.bad('This order has no number yet.', 'It gets one when it is approved.');
+    if (o.status === 'CANCELLED') throw fail.bad('This order is cancelled.');
+    const number = String(body?.number ?? '').trim().replace(/\s+/g, ' ');
+    if (!number) throw fail.bad('Type the order number.');
+    if (number.length > 60) throw fail.bad('The order number is too long.', 'Use 60 characters or fewer.');
+    if (number === o.number) return { ok: true, number };
+    const taken = await this.prisma.order.findFirst({ where: { id: { not: id }, entityId: o.entityId, type: o.type, number }, select: { id: true } });
+    if (taken) throw fail.conflict(`${number} is already the number of another ${o.type}.`, 'Use a different number.');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.order.update({ where: { id }, data: { number } });
+      await NumberingService.allowRenumber(tx);
+      await tx.issuedNumber.updateMany({ where: { orderId: id, docType: o.type }, data: { number } });
+      await tx.workbookEntry.updateMany({ where: { orderId: id }, data: { poNumber: number } });
+      await this.audit.log(u, 'EDIT_NUMBER', 'Order', id, { number: o.number }, { number }, tx);
+    });
+    return { ok: true, number };
+  }
+
+  /**
+   * Throw away a draft (or an order waiting for approval) that is not needed. Approved and cancelled orders are
+   * never deleted. The bill is free for a new order; its quotations stay with the purchase.
+   */
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Delete(':id')
+  async discard(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    const o = await this.load(u, id);
+    if (!EDITABLE.includes(o.status)) throw fail.bad(o.status === 'APPROVED' ? 'An approved order cannot be deleted.' : 'This order cannot be deleted.', o.status === 'APPROVED' ? 'An Admin can edit it, or cancel it with a reason.' : undefined);
+    if (!isAdmin(u) && o.createdById !== u.id) throw fail.forbidden('You can discard only your own drafts.');
+    await this.prisma.$transaction(async (tx) => {
+      // lock: an approval at the same moment must not number a deleted order
+      const locked = await tx.$queryRaw<{ status: OrderStatus }[]>`SELECT "status" FROM "Order" WHERE "id" = ${id} FOR UPDATE`;
+      if (!locked[0] || !EDITABLE.includes(locked[0].status)) throw fail.conflict('This order has just been approved or changed.', 'Refresh to see its current state.');
+      if (o.billId) await tx.bill.updateMany({ where: { id: o.billId, orderId: id }, data: { status: 'REVIEWED', orderId: null } });
+      await tx.bill.updateMany({ where: { orderId: id }, data: { orderId: null } });
+      await tx.quotation.updateMany({ where: { orderId: id }, data: { orderId: null } });
+      await tx.estimate.updateMany({ where: { orderId: id }, data: { orderId: null } });
+      await tx.sourceFile.updateMany({ where: { orderId: id }, data: { orderId: null } });
+      await tx.shareLink.deleteMany({ where: { orderId: id } });
+      await tx.attachment.deleteMany({ where: { orderId: id } });
+      await tx.orderRevision.deleteMany({ where: { orderId: id } });
+      await tx.workbookEntry.deleteMany({ where: { orderId: id } });
+      await tx.order.delete({ where: { id } });
+      await this.audit.log(u, 'DELETE', 'Order', id, { status: o.status, type: o.type, draftRef: draftRef(o.seqId), grandTotal: Number(o.grandTotal), billId: o.billId }, null, tx);
+    });
+    return { ok: true, billId: o.billId };
   }
 
   /** Send back to the creator with a note (admin). */

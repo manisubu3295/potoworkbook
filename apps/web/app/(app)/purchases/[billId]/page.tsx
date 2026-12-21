@@ -147,7 +147,7 @@ export default function PurchasePage() {
           Quotation
         </h2>
         <p className="mt-1 text-sm text-ink-muted">Made from the items on this bill. You can make more than one, each at its own rate.</p>
-        <EstimateList estimates={data.estimates} createUrl={`/purchases/${billId}/estimate`} canCreate={editable && can('createDraft')} disabled={notChecked} onCreated={() => mutate()} />
+        <EstimateList estimates={data.estimates} createUrl={`/purchases/${billId}/estimate`} canCreate={editable && can('createDraft')} canDelete={can('createDraft') && data.order?.status !== 'CANCELLED' && (data.order?.status !== 'APPROVED' || can('approve'))} disabled={notChecked} onCreated={() => mutate()} />
         {data.comparisonAvailable && (
           <a href={`/api/purchases/${billId}/comparison.pdf`} target="_blank" rel="noreferrer" className="btn-secondary mt-3">
             <FileDown className="h-4 w-4" /> Compare quotations (PDF)

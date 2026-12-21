@@ -1,5 +1,5 @@
 'use client';
-import { CheckCircle2, FileDown, Pencil, Plus } from 'lucide-react';
+import { CheckCircle2, FileDown, Pencil, Plus, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -21,7 +21,7 @@ export interface EstimateRow {
  * The internal estimates of one purchase, and a box to make another one at the bill rate plus (or minus)
  * a percentage the user types. Each estimate is on the organisation's own letterhead and marked internal.
  */
-export function EstimateList({ estimates, createUrl, canCreate, disabled, onCreated }: { estimates: EstimateRow[]; createUrl: string; canCreate: boolean; disabled?: boolean; onCreated?: () => Promise<unknown> }) {
+export function EstimateList({ estimates, createUrl, canCreate, canDelete = false, disabled, onCreated }: { estimates: EstimateRow[]; createUrl: string; canCreate: boolean; canDelete?: boolean; disabled?: boolean; onCreated?: () => Promise<unknown> }) {
   const router = useRouter();
   const toast = useToast();
   const [pct, setPct] = useState('');
@@ -30,6 +30,7 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
   const [chooseColor, setChooseColor] = useState(false);
   const [draftColor, setDraftColor] = useState('#2456a6');
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const { data: shopData, error: shopError } = useSWR<{ shops: { name: string; address: string | null }[] }>(estimates.length ? `/estimates/${estimates[0].id}` : null, fetcher);
   const bad = pct.trim() !== '' && (!/^-?\d+(\.\d{1,2})?$/.test(pct.trim()) || Number(pct) < -50 || Number(pct) > 200);
 
@@ -42,6 +43,21 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
     } catch (e) {
       toast.error(e);
       setBusy(false);
+    }
+  };
+
+  const remove = async (e: EstimateRow) => {
+    if (!window.confirm(`Delete quotation ${e.number}? This cannot be undone.`)) return;
+    setDeleting(e.id);
+    try {
+      await api(`/estimates/${e.id}`, { method: 'DELETE' });
+      toast.ok('Quotation deleted');
+      await onCreated?.();
+      router.refresh();
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setDeleting(null);
     }
   };
 
@@ -66,6 +82,9 @@ export function EstimateList({ estimates, createUrl, canCreate, disabled, onCrea
                 <a href={`/api/estimates/${e.id}/pdf`} target="_blank" rel="noreferrer" className="btn-ghost min-h-[44px] px-3" aria-label={`PDF of ${e.number}`}>
                   <FileDown className="h-4 w-4" /> PDF
                 </a>
+                {canDelete && <button type="button" className="btn-ghost min-h-[44px] px-3 text-danger" disabled={deleting === e.id} onClick={() => remove(e)} aria-label={`Delete ${e.number}`}>
+                  <Trash2 className="h-4 w-4" /> {deleting === e.id ? 'Deleting…' : 'Delete'}
+                </button>}
               </span>
             </li>
           ))}

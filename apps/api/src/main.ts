@@ -32,6 +32,12 @@ async function bootstrap() {
   assertProductionConfig();
   const app = await createApp();
   await app.listen(config.port);
+  // The web server's proxy keeps connections to the API open between requests. Node closes an idle one after
+  // 5 s by default; a request sent on it as it closes fails with "Internal Server Error" (seen after the phone
+  // app sits in the background and comes back). Keep idle connections longer than the proxy does.
+  const server = app.getHttpServer();
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
   // eslint-disable-next-line no-console
   console.log(`API listening on :${config.port} — OpenAPI docs at /docs`);
 }

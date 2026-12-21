@@ -1,5 +1,5 @@
 /* PO Workbook service worker: app shell offline, never caches API data. */
-const CACHE = 'pow-shell-v1';
+const CACHE = 'pow-shell-v2';
 const SHELL = ['/', '/scan', '/bills', '/orders', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -18,8 +18,11 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/icons/')) {
     e.respondWith(
       caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copy));
+        // only good answers are kept: a failed load must not be served again and again
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy));
+        }
         return res;
       })),
     );
@@ -29,8 +32,10 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(e.request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, copy));
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(e.request, copy));
+          }
           return res;
         })
         .catch(() => caches.match(e.request).then((hit) => hit || caches.match('/'))),

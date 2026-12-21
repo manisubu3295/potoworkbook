@@ -22,11 +22,21 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(init.json);
   }
-  let res: Response;
-  try {
-    res = await fetch(`${API_BASE}${path}`, { ...init, headers, body, credentials: 'include' });
-  } catch {
-    throw new ApiError(0, { message: 'No internet connection.', fix: 'Your work is saved on this phone. Try again when you are back online.' });
+  const send = async () => {
+    try {
+      return await fetch(`${API_BASE}${path}`, { ...init, headers, body, credentials: 'include' });
+    } catch {
+      throw new ApiError(0, { message: 'No internet connection.', fix: 'Your work is saved on this phone. Try again when you are back online.' });
+    }
+  };
+  let res = await send();
+  // A plain-text 5xx comes from the proxy in front of the API, not from the API itself (the API always answers in
+  // JSON). It happens when a connection drops, e.g. as the phone app comes back from the background.
+  // Reading again is safe, so a GET is tried once more.
+  const method = (init.method ?? 'GET').toUpperCase();
+  if (method === 'GET' && res.status >= 500 && !(res.headers.get('content-type') || '').includes('application/json')) {
+    await new Promise((r) => setTimeout(r, 400));
+    res = await send();
   }
   if (res.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/login')) {
     const next = encodeURIComponent(window.location.pathname + window.location.search);

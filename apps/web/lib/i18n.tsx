@@ -6,7 +6,7 @@ const en = {
   appName: 'Purchase Register',
   home: 'Home',
   bills: 'Bills',
-  orders: 'Orders',
+  orders: 'PO',
   approvals: 'Approvals',
   workbook: 'Purchase Register',
   stock: 'Stock',

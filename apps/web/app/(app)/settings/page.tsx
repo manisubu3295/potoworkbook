@@ -10,7 +10,7 @@ export default function SettingsPage() {
   const { can } = useSession();
   const items = [
     { href: '/settings/workspace', icon: CalendarRange, title: 'Financial years', body: 'Which years are offered when people open the app.', show: can('manageDistricts') },
-    { href: '/settings/districts', icon: Building2, title: t('districts'), body: 'District codes and the next order number.', show: true },
+    { href: '/settings/districts', icon: Building2, title: t('districts'), body: 'Districts, their codes and PO header address.', show: true },
     { href: '/settings/masters', icon: Database, title: t('masters'), body: 'Organisation, sites, shops, items, units and GST rates.', show: true },
     { href: '/settings/pf-keywords', icon: Tags, title: 'P&F keywords', body: 'Charge words (freight, L & F, transport…) that make a PO say "Packing & forwarding: Included".', show: true },
     { href: '/settings/templates', icon: FileStack, title: t('templates'), body: 'How the top of the PO and WO looks.', show: can('manageTemplates') },

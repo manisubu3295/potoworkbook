@@ -201,7 +201,7 @@ export class WorkspaceController {
     const s = (v: unknown, max: number) => (v == null ? null : String(v).trim().slice(0, max) || null);
     const name = body.name === undefined ? site.name : s(body.name, 200);
     if (!name) throw fail.bad('The site name is required.', 'For example "Chennai - Kelambakkam".');
-    // optional: order numbers carry the district code (AV/KK/01/26-27); a site code is only used by a {SITE} pattern
+    // optional: PO, WO and indent numbers print the site code (AVKK/01/26-27); without one they print the district code
     const code = body.code === undefined ? site.code : body.code === null || String(body.code).trim() === '' ? null : normalizeSiteCode(body.code);
     if (body.code && String(body.code).trim() !== '' && !code) throw fail.bad('The site code must be 2 or 3 letters.', 'For example KVR. Leave it empty if not needed.');
     await this.siteNameAndCodeFree(site.district.entityId, site.districtId, id, name, code);

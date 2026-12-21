@@ -23,14 +23,12 @@ interface District {
   headerEmail: string | null;
 }
 
-type Summary = Record<string, Record<'PO' | 'WO' | 'EST', { preview: string; highestIssued: number }>>;
 
 export default function DistrictsPage() {
   const { can } = useSession();
   const toast = useToast();
   const isSA = can('manageDistricts');
   const { data, mutate, isLoading } = useSWR<District[]>('/districts?all=1', fetcher);
-  const { data: summary, mutate: mutateSummary } = useSWR<Summary>('/districts/numbering-summary', fetcher);
   const { data: entities } = useSWR<{ id: string; shortCode: string; name: string }[]>('/entities', fetcher);
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState<Partial<District> | null>(null);
@@ -48,8 +46,7 @@ export default function DistrictsPage() {
       if (r.errors.length) toast.error({ message: `${r.errors.length} row(s) were skipped`, fix: r.errors.slice(0, 3).join(' · ') });
       toast.ok(`Imported: ${r.created} added, ${r.updated} updated`);
       mutate();
-      mutateSummary();
-    } catch (e) {
+          } catch (e) {
       toast.error(e);
     }
   };
@@ -58,7 +55,7 @@ export default function DistrictsPage() {
     <div className="animate-fadeUp">
       <PageHeader
         title="Districts"
-        subtitle="District codes are used in PO and WO numbers, e.g. AVKK/26-27/0001."
+        subtitle="PO, WO and indent numbers use each site's own code and count (set in the site's details). The district code is used only for a site that has no code."
         back={<Link href="/settings" className="mb-1 inline-block text-sm text-navy-700">← Settings</Link>}
         actions={
           <>
@@ -96,7 +93,6 @@ export default function DistrictsPage() {
                     {d.name} {!d.active && <span className="chip bg-navy-50 text-ink-muted">inactive</span>}
                   </p>
                   {d.nameTa && <p className="text-sm text-ink-muted">{d.nameTa}</p>}
-                  <p className="mt-1 font-mono text-xs text-ink-soft">Next PO {summary?.[d.id]?.PO.preview ?? '…'}</p>
                 </div>
                 {isSA && (
                   <button aria-label={`Edit ${d.name}`} className="rounded-lg p-3 text-navy-700 hover:bg-navy-50" onClick={() => setEdit(d)}>
@@ -115,8 +111,6 @@ export default function DistrictsPage() {
                   <th>District</th>
                   <th>Tamil</th>
                   <th>Reset</th>
-                  <th>Next PO</th>
-                  <th>Next WO</th>
                   <th>Status</th>
                   <th />
                 </tr>
@@ -128,8 +122,6 @@ export default function DistrictsPage() {
                     <td>{d.name}</td>
                     <td className="text-ink-soft">{d.nameTa}</td>
                     <td className="text-ink-soft">{d.resetPeriod.toLowerCase()}</td>
-                    <td className="font-mono text-xs">{summary?.[d.id]?.PO.preview ?? '…'}</td>
-                    <td className="font-mono text-xs">{summary?.[d.id]?.WO.preview ?? '…'}</td>
                     <td>{d.active ? <span className="chip bg-ok-bg text-ok">active</span> : <span className="chip bg-navy-50 text-ink-muted">inactive</span>}</td>
                     <td className="text-right">
                       {isSA && (
@@ -148,13 +140,11 @@ export default function DistrictsPage() {
       {edit && (
         <DistrictEditor
           district={edit}
-          summary={edit.id ? summary?.[edit.id] : undefined}
           onClose={() => setEdit(null)}
           onSaved={() => {
             setEdit(null);
             mutate();
-            mutateSummary();
-          }}
+                      }}
         />
       )}
     </div>
@@ -163,20 +153,16 @@ export default function DistrictsPage() {
 
 function DistrictEditor({
   district,
-  summary,
   onClose,
   onSaved,
 }: {
   district: Partial<District>;
-  summary?: Summary[string];
   onClose: () => void;
   onSaved: () => void;
 }) {
   const toast = useToast();
   const [d, setD] = useState<Partial<District>>(district);
   const [busy, setBusy] = useState(false);
-  const [nextPo, setNextPo] = useState<number | null>(null);
-  const [nextWo, setNextWo] = useState<number | null>(null);
   const set = (k: keyof District, v: any) => setD((x) => ({ ...x, [k]: v }));
 
   const save = async () => {
@@ -194,11 +180,8 @@ function DistrictEditor({
         headerPhone: d.headerPhone || null,
         headerEmail: d.headerEmail || null,
       };
-      const saved = d.id
-        ? await api<District>(`/districts/${d.id}`, { method: 'PATCH', json: body })
-        : await api<District>('/districts', { method: 'POST', json: { ...body, entityId: d.entityId } });
-      if (nextPo) await api(`/districts/${saved.id}/numbering/PO`, { method: 'PUT', json: { nextValue: nextPo } });
-      if (nextWo) await api(`/districts/${saved.id}/numbering/WO`, { method: 'PUT', json: { nextValue: nextWo } });
+      if (d.id) await api<District>(`/districts/${d.id}`, { method: 'PATCH', json: body });
+      else await api<District>('/districts', { method: 'POST', json: { ...body, entityId: d.entityId } });
       toast.ok('District saved', { detail: 'New code and settings apply to new documents only.' });
       onSaved();
     } catch (e) {
@@ -231,7 +214,7 @@ function DistrictEditor({
         <Field label="Name (Tamil, optional)" className="col-span-2">
           <Input value={d.nameTa ?? ''} onChange={(e) => set('nameTa', e.target.value)} lang="ta" />
         </Field>
-        <Field label="Code" help="Used in numbers. Example: KK">
+        <Field label="Code" help="Used in numbers only for sites with no site code. Example: KK">
           <Input value={d.code ?? ''} maxLength={6} className="font-mono uppercase" onChange={(e) => set('code', e.target.value.toUpperCase())} />
         </Field>
         <Field label="GST state code" help="33 = Tamil Nadu">
@@ -260,17 +243,7 @@ function DistrictEditor({
         <Field label="Email">
           <Input value={d.headerEmail ?? ''} inputMode="email" onChange={(e) => set('headerEmail', e.target.value)} />
         </Field>
-        {d.id && summary && (
-          <>
-            <p className="col-span-2 mt-2 text-sm font-semibold text-ink">Next numbers (when moving from paper POs)</p>
-            <Field label={`Next PO (now ${summary.PO.preview})`} help={`Must be above ${summary.PO.highestIssued}`}>
-              <NumberInput value={nextPo} decimals={0} onChange={setNextPo} className="text-left" placeholder="Leave blank" />
-            </Field>
-            <Field label={`Next WO (now ${summary.WO.preview})`} help={`Must be above ${summary.WO.highestIssued}`}>
-              <NumberInput value={nextWo} decimals={0} onChange={setNextWo} className="text-left" placeholder="Leave blank" />
-            </Field>
-          </>
-        )}
+        <p className="col-span-2 text-sm text-ink-muted">Next PO, WO and indent numbers are set per site: open the site › Edit site details › Order numbers.</p>
       </div>
     </Modal>
   );

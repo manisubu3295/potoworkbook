@@ -164,6 +164,20 @@ describe('numbering', () => {
     }
   });
 
+  it('PO numbers print the site code in place of the district code; no site code falls back to the district', async () => {
+    const tn = await ctx.prisma.district.findFirstOrThrow({ where: { code: 'TN' }, include: { entity: true } });
+    const svc = ctx.app.get(NumberingService);
+    const stamp = Date.now() % 100000;
+    const withCode = await ctx.prisma.site.create({ data: { name: `Own code ${stamp}`, districtId: tn.id, code: `Q${String.fromCharCode(65 + (stamp % 26))}${String.fromCharCode(65 + ((stamp >> 5) % 26))}` } });
+    const noCode = await ctx.prisma.site.create({ data: { name: `No code ${stamp}`, districtId: tn.id, code: null } });
+    const date = new Date();
+    const run = (siteId: string) => ctx.prisma.$transaction((tx) => svc.allocate(tx, { entityId: tn.entityId, districtId: tn.id, siteId, docType: 'PO', date }));
+    expect((await run(withCode.id)).number.startsWith(`${tn.entity.shortCode}${withCode.code}/`)).toBe(true);
+    expect((await run(noCode.id)).number.startsWith(`${tn.entity.shortCode}TN/`)).toBe(true);
+    const indent = await ctx.prisma.$transaction((tx) => svc.allocateIndent(tx, tn.entityId, tn.id, withCode.id, date));
+    expect(indent.startsWith(`${tn.entity.shortCode}${withCode.code}/N/`)).toBe(true);
+  });
+
   it('staff can add a site with its code; names stay unique in the district', async () => {
     const staff = await makeUser(ctx, 'STAFF', ['TN']);
     const tn = await ctx.prisma.district.findFirstOrThrow({ where: { code: 'TN' } });
