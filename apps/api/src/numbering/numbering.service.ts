@@ -153,7 +153,7 @@ export class NumberingService {
 
   /**
    * The series key. PO and WO: always the site. Others: the site only when the pattern carries
-   * {SITE}. A site code is needed only when the pattern prints it.
+   * {SITE}. A site without a code prints the district code.
    */
   private async siteScope(db: Prisma.TransactionClient | PrismaService, pattern: string, siteId?: string | null, docType?: DocType) {
     const bySite = patternUsesSite(pattern) || (docType != null && NumberingService.perSite(docType));
@@ -161,8 +161,7 @@ export class NumberingService {
     if (!siteId) throw fail.bad('This number needs a site.', 'Each site has its own order numbers; open the order from its site.');
     const site = await db.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, name: true } });
     if (!site) throw fail.notFound('The site');
-    if (patternUsesSite(pattern) && !site.code)
-      throw fail.bad(`Site ${site.name} has no site code yet.`, 'Open the site, tap "Edit site details" and enter its 2- or 3-letter code (e.g. KK).');
+    // a site with no code yet prints the district code ({SITE} falls back to {DISTRICT})
     return { scope: site.id, siteCode: site.code };
   }
 
@@ -255,7 +254,7 @@ export class NumberingService {
         pattern,
         entityCode: district.entity.shortCode,
         districtCode: NumberingService.perSite(docType) && site?.code ? site.code : district.code,
-        siteCode: site?.code ?? (patternUsesSite(pattern) ? 'XX' : null),
+        siteCode: site?.code ?? null,
         docType,
         seq,
         padWidth: district.padWidth,

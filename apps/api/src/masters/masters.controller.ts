@@ -258,6 +258,7 @@ export class MastersController {
     assertDistrict(u, data.districtId);
     if (data.code !== undefined) data.code = siteCodeOf(data.code);
     if (!data.name?.trim()) throw fail.bad('Site name is required.', 'Example: AV School, Nagercoil - Block B.');
+    await this.siteCodeFree(data.districtId, null, data.code);
     const s = await this.prisma.site.create({ data });
     await this.audit.log(u, 'CREATE', 'Site', s.id, null, s);
     return s;
@@ -272,9 +273,19 @@ export class MastersController {
     const data: any = pick(body, SITE_FIELDS as any);
     if (data.districtId) assertDistrict(u, data.districtId);
     if (data.code !== undefined) data.code = siteCodeOf(data.code);
+    await this.siteCodeFree(data.districtId ?? old.districtId, id, data.code);
     const s = await this.prisma.site.update({ where: { id }, data });
     await this.audit.log(u, 'UPDATE', 'Site', id, old, s);
     return s;
+  }
+
+  /** Site codes go into order numbers, so two sites of one organisation never share one. */
+  private async siteCodeFree(districtId: string | undefined, exceptId: string | null, code: string | null | undefined) {
+    if (!code || !districtId) return;
+    const district = await this.prisma.district.findUnique({ where: { id: districtId }, select: { entityId: true } });
+    if (!district) throw fail.notFound('The district');
+    const taken = await this.prisma.site.findFirst({ where: { code, district: { entityId: district.entityId }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { name: true } });
+    if (taken) throw fail.conflict(`Site code ${code} is already used by ${taken.name}.`, 'Use a different code.');
   }
 
   @Get('sites/:id/shops')

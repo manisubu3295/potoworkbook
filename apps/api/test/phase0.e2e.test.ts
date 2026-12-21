@@ -147,12 +147,12 @@ describe('numbering', () => {
       const b = await ctx.prisma.site.create({ data: { name: `Code B ${stamp}`, districtId: tn.id, code: 'NGX' } });
       const date = new Date();
       const run = (siteId: string) => ctx.prisma.$transaction((tx) => svc.allocate(tx, { entityId: tn.entityId, districtId: tn.id, siteId, docType: 'PO', date }));
-      // no code yet: refused with a hint
-      await expect(run(a.id)).rejects.toMatchObject({ message: expect.stringContaining('no site code') });
-      await ctx.prisma.site.update({ where: { id: a.id }, data: { code: 'KKX' } });
       const pad = (n: number) => String(n).padStart(Math.max(1, tn.padWidth), '0');
-      expect((await run(a.id)).number).toBe(`AV/KKX/${pad(1)}`);
+      // no code yet: the district code is printed
+      expect((await run(a.id)).number).toBe(`AV/TN/${pad(1)}`);
+      await ctx.prisma.site.update({ where: { id: a.id }, data: { code: 'KKX' } });
       expect((await run(a.id)).number).toBe(`AV/KKX/${pad(2)}`);
+      expect((await run(a.id)).number).toBe(`AV/KKX/${pad(3)}`);
       expect((await run(b.id)).number).toBe(`AV/NGX/${pad(1)}`);
       // site code must be free across the organisation
       const dup = await ctx.http().put(`/sites/${b.id}/setup`).set(auth(ctx.adminToken)).send({ code: 'kkx', address: 'Site road', billingAddress: 'Office road' });
