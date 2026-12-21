@@ -352,6 +352,26 @@ export class EstimateController {
     return { ok: true, updatedAt: updated.updatedAt, grandTotal: updated.grandTotal };
   }
 
+  @Roles('SUPER_ADMIN', 'ADMIN', 'STAFF')
+  @Delete('estimates/:id')
+  async remove(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    const { e, o } = await this.load(u, id);
+    if (!this.editable(u, o?.status ?? null)) throw fail.forbidden('This quotation can no longer be deleted.');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.estimate.delete({ where: { id } });
+      await this.audit.log(
+        u,
+        'DELETE',
+        'Estimate',
+        id,
+        { orderId: e.orderId, billId: e.billId, number: e.number, title: e.title, grandTotal: Number(e.grandTotal) },
+        null,
+        tx,
+      );
+    });
+    return { ok: true };
+  }
+
   /**
    * The estimate is the organisation's own document: its header may not carry a store's name or GSTIN
    * (integrity rule, section 9: never generate documents in a vendor's name, GSTIN or letterhead).
