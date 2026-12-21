@@ -274,7 +274,14 @@ export class MastersController {
     if (data.districtId) assertDistrict(u, data.districtId);
     if (data.code !== undefined) data.code = siteCodeOf(data.code);
     await this.siteCodeFree(data.districtId ?? old.districtId, id, data.code);
-    const s = await this.prisma.site.update({ where: { id }, data });
+    const s = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.site.update({ where: { id }, data });
+      // a new code: the site's orders take it (AVARA/05/26-27 becomes AVRJP/05/26-27)
+      if (data.code !== undefined && (old.code ?? null) !== (data.code ?? null))
+        for (const r of await this.numbering.recodeSite(tx, id, old.code, data.code))
+          await this.audit.log(u, 'RENUMBER', 'Order', r.orderId, { number: r.from }, { number: r.to, reason: `Site code changed to ${data.code ?? 'none'}` }, tx);
+      return saved;
+    });
     await this.audit.log(u, 'UPDATE', 'Site', id, old, s);
     return s;
   }

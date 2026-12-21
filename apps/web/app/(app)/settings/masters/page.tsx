@@ -48,7 +48,7 @@ export default function MastersPage() {
           fields={[
             { key: 'name', label: 'Site name', required: true, wide: true, help: 'Example: AV School, Nagercoil – Block B' },
             { key: 'districtId', label: 'District', type: 'select', options: districtOptions, required: true, wide: true },
-            { key: 'code', label: 'Site code', help: "2 or 3 letters, printed in this site's PO, WO and indent numbers, e.g. AVKK/01/26-27. Leave empty to use the district code." },
+            { key: 'code', label: 'Site code', help: "2 or 3 letters, printed in this site's PO, WO and indent numbers, e.g. AVKK/01/26-27. Leave empty to use the district code. Changing it renumbers this site's existing orders with the new code." },
             { key: 'address', label: 'Address', type: 'textarea' },
             { key: 'contact', label: 'Contact person / phone' },
             { key: 'active', label: 'Active', type: 'checkbox' },

@@ -218,7 +218,14 @@ export class WorkspaceController {
     if (!data.address) throw fail.bad('The site address is required.', 'Type where materials are delivered, e.g. "Amrita Vidyalayam, Arani Road, Arani 632301".');
     if (!data.billingAddress) throw fail.bad('The billing address is required.', 'Type the address bills should be made out to.');
     if (data.billingGstin && !checkGstin(data.billingGstin).valid) throw fail.bad('The billing GSTIN does not look right.', 'A GSTIN has 15 characters, e.g. 33ABCDE1234F1Z5. Leave it blank if not known.');
-    const updated = await this.prisma.site.update({ where: { id }, data: { ...data, setupAt: site.setupAt ?? new Date(), setupById: site.setupById ?? u.id } });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.site.update({ where: { id }, data: { ...data, setupAt: site.setupAt ?? new Date(), setupById: site.setupById ?? u.id } });
+      // a new code: the site's orders take it (AVARA/05/26-27 becomes AVRJP/05/26-27)
+      if ((site.code ?? null) !== (code ?? null))
+        for (const r of await this.numbering.recodeSite(tx, id, site.code, code))
+          await this.audit.log(u, 'RENUMBER', 'Order', r.orderId, { number: r.from }, { number: r.to, reason: `Site code changed to ${code ?? 'none'}` }, tx);
+      return saved;
+    });
     await this.audit.log(u, site.setupAt ? 'EDIT' : 'SETUP', 'Site', id, site.setupAt ? { name: site.name, code: site.code, address: site.address, billingName: site.billingName, billingAddress: site.billingAddress, billingGstin: site.billingGstin, billAddress: site.billAddress } : null, data);
     return updated;
   }

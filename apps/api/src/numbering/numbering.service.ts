@@ -54,18 +54,8 @@ export class NumberingService {
     const row = rows[0];
     const issued = opts.draftReference ? await tx.issuedNumber.aggregate({ where: { entityId: opts.entityId, docType: opts.docType }, _max: { seq: true } }) : null;
     let seq = Math.max(row.nextValue, row.highestIssued + 1, (issued?._max.seq ?? 0) + 1);
-    const format = (n: number, date: Date) =>
-      formatDocNumber({
-        pattern,
-        entityCode: district.entity.shortCode,
-        districtCode: NumberingService.perSite(opts.docType) && siteCode ? siteCode : district.code,
-        siteCode,
-        docType: opts.docType,
-        seq: n,
-        padWidth: district.padWidth,
-        date,
-        separator: district.entity.separator as Separator,
-      });
+    const ownCode = NumberingService.perSite(opts.docType) && siteCode ? siteCode : district.code;
+    const format = (n: number, date: Date, code = ownCode) => NumberingService.formatWith(district, pattern, opts.docType, n, date, code);
 
     // A back-dated order takes its place in date order: it gets the number of the first order dated after it,
     // and that order and every later number move up by one (the client's choice, 2026-12-21).
@@ -85,9 +75,11 @@ export class NumberingService {
         const moving = await tx.issuedNumber.findMany({ where: { ...series, seq: { gte: at } }, orderBy: { seq: 'desc' } });
         for (const m of moving) {
           const order = m.orderId ? await tx.order.findUnique({ where: { id: m.orderId }, select: { id: true, docDate: true, number: true } }) : null;
-          // a number typed by hand (not the standard form) keeps its text; its place in the count still moves
-          const standard = order && order.number === format(m.seq, order.docDate);
-          const to = standard ? format(m.seq + 1, order.docDate) : m.number;
+          // a standard number (with the site code, or the district code it had before the site got one) moves
+          // up keeping its letters; a number typed by hand keeps its text, its place in the count still moves
+          const code = order ? [ownCode, district.code].find((c) => order.number === format(m.seq, order.docDate, c)) : undefined;
+          const standard = !!code;
+          const to = order && code ? format(m.seq + 1, order.docDate, code) : m.number;
           await tx.issuedNumber.update({ where: { id: m.id }, data: { seq: m.seq + 1, number: to } });
           if (order) {
             await tx.order.update({ where: { id: order.id }, data: { numberSeq: m.seq + 1, ...(standard ? { number: to } : {}) } });
@@ -139,6 +131,66 @@ export class NumberingService {
       },
     });
     return { number, seq, periodKey: pk, renumbered };
+  }
+
+  /** A PO/WO number in the entity's pattern, with `code` as the site part ({SITE} and {DISTRICT}). */
+  static formatWith(
+    district: { code: string; padWidth: number; entity: { shortCode: string; separator: string } },
+    pattern: string,
+    docType: DocType,
+    seq: number,
+    date: Date,
+    code: string,
+  ) {
+    return formatDocNumber({ pattern, entityCode: district.entity.shortCode, districtCode: code, siteCode: code, docType, seq, padWidth: district.padWidth, date, separator: district.entity.separator as Separator });
+  }
+
+  /**
+   * A site got a code or a new one (client, 2026-12-21: old orders follow the site's code). Every PO/WO of the
+   * site whose number is in the standard form with the old letters (the old site code, or the district code it
+   * printed before) is renumbered with the new letters, same count; the workbook follows. Indent numbers on
+   * those orders change the same way. Numbers typed by hand are left alone. Call inside the transaction that
+   * saves the code. Returns what changed, for the history.
+   */
+  async recodeSite(tx: Prisma.TransactionClient, siteId: string, oldCode: string | null, newCode: string | null) {
+    const site = await tx.site.findUniqueOrThrow({ where: { id: siteId }, include: { district: { include: { entity: true } } } });
+    const district = site.district;
+    const from = [...new Set([oldCode || district.code, district.code])];
+    const to = newCode || district.code;
+    if (from.length === 1 && from[0] === to) return [];
+    const orders = await tx.order.findMany({ where: { siteId, number: { not: null }, type: { in: ['PO', 'WO'] } }, select: { id: true, type: true, number: true, docDate: true, content: true } });
+    const changed: { orderId: string; from: string; to: string }[] = [];
+    await NumberingService.allowRenumber(tx);
+    const indentFrom = from.map((c) => `${district.entity.shortCode}${c}/N/`);
+    const indentTo = `${district.entity.shortCode}${to}/N/`;
+    for (const o of orders) {
+      const issued = await tx.issuedNumber.findFirst({ where: { orderId: o.id, docType: o.type } });
+      const pattern = this.patternFor(district.entity, o.type);
+      const code = issued ? from.find((c) => o.number === NumberingService.formatWith(district, pattern, o.type, issued.seq, o.docDate, c)) : undefined;
+      const c = (o.content ?? {}) as any;
+      const indentPrefix = typeof c.indentNo === 'string' ? indentFrom.find((p) => c.indentNo.startsWith(p)) : undefined;
+      if (!code && !indentPrefix) continue;
+      const data: Prisma.OrderUpdateInput = {};
+      if (code && issued) {
+        const number = NumberingService.formatWith(district, pattern, o.type, issued.seq, o.docDate, to);
+        if (number !== o.number) {
+          await tx.issuedNumber.update({ where: { id: issued.id }, data: { number } });
+          await tx.workbookEntry.updateMany({ where: { orderId: o.id }, data: { poNumber: number } });
+          data.number = number;
+          changed.push({ orderId: o.id, from: o.number!, to: number });
+        }
+      }
+      if (indentPrefix && indentPrefix !== indentTo) data.content = { ...c, indentNo: indentTo + c.indentNo.slice(indentPrefix.length) };
+      if (Object.keys(data).length) await tx.order.update({ where: { id: o.id }, data });
+    }
+    // drafts carry an indent number too
+    const drafts = await tx.order.findMany({ where: { siteId, number: null }, select: { id: true, content: true } });
+    for (const d of drafts) {
+      const c = (d.content ?? {}) as any;
+      const p = typeof c.indentNo === 'string' ? indentFrom.find((x) => c.indentNo.startsWith(x)) : undefined;
+      if (p && p !== indentTo) await tx.order.update({ where: { id: d.id }, data: { content: { ...c, indentNo: indentTo + c.indentNo.slice(p.length) } } });
+    }
+    return changed;
   }
 
   /** Lets the current transaction change issued numbers (the database refuses otherwise). */

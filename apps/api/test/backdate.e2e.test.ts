@@ -96,6 +96,30 @@ describe('back-dated numbering', () => {
   });
 });
 
+describe('site code change', () => {
+  it("renumbers the site's orders and indents with the new code; hand-typed numbers stay", async () => {
+    const stamp = Date.now() % 100000;
+    const site = await ctx.prisma.site.create({ data: { name: `Recode ${stamp}`, districtId, code: null } });
+    const mk = (date: string) =>
+      ctx.prisma.order.create({ data: { type: 'PO', status: 'PENDING_APPROVAL', entityId, districtId, siteId: site.id, docDate: new Date(`${date}T12:00:00+05:30`), content: { ...content('Shop'), indentNo: `AVTM/N/0${date.slice(6, 7)}/2026-27` } as any, createdById: adminId, grandTotal: 4720 } });
+    const [a, b] = [await mk('2026-05-01'), await mk('2026-06-01')];
+    await approve(a.id);
+    await approve(b.id);
+    const oldA = await numberOf(a.id);
+    expect(oldA).toMatch(/^AVTM\//); // no site code yet: district code
+    await ctx.http().put(`/orders/${b.id}/number`).set(auth(ctx.adminToken)).send({ number: `HAND-${stamp}` });
+    const newCode = `R${String.fromCharCode(65 + (stamp % 26))}${String.fromCharCode(65 + ((stamp >> 5) % 26))}`;
+    await ctx.prisma.site.updateMany({ where: { code: newCode }, data: { code: null } });
+    const r = await ctx.http().patch(`/sites/${site.id}`).set(auth(ctx.adminToken)).send({ code: newCode });
+    expect(r.status).toBe(200);
+    expect(await numberOf(a.id)).toBe(oldA!.replace('AVTM', `AV${newCode}`));
+    expect(await numberOf(b.id)).toBe(`HAND-${stamp}`);
+    expect((await ctx.prisma.workbookEntry.findFirstOrThrow({ where: { orderId: a.id } })).poNumber).toBe(await numberOf(a.id));
+    const ind = ((await ctx.prisma.order.findUniqueOrThrow({ where: { id: a.id } })).content as any).indentNo;
+    expect(ind.startsWith(`AV${newCode}/N/`)).toBe(true);
+  });
+});
+
 describe('discard', () => {
   it('discards a draft but never an approved order', async () => {
     const d = await pending('2026-11-10', 'Draft shop');

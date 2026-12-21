@@ -488,7 +488,7 @@ function SiteSetup({ site, first, canEdit, canNumbers, fy, onSaved, onCancel }: 
           <Field label="Site name" help='Several projects in one city can each be a site, e.g. "Chennai - Kelambakkam", "Chennai - Kovur".'>
             <input className="input" value={f.name} onChange={set('name')} required maxLength={200} />
           </Field>
-          <Field label="Site code" help={`2 or 3 letters, printed in this site's PO, WO and indent numbers, e.g. ${site.entity.shortCode}KK/01/26-27. Left empty, the district code ${site.district.code} is used.`}>
+          <Field label="Site code" help={`2 or 3 letters, printed in this site's PO, WO and indent numbers, e.g. ${site.entity.shortCode}KK/01/26-27. Left empty, the district code ${site.district.code} is used. Changing it renumbers this site's existing orders with the new code.`}>
             <input className="input uppercase" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z]/g, '') })} maxLength={3} placeholder={site.district.code} />
           </Field>
         </fieldset>
